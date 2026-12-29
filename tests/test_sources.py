@@ -51,6 +51,7 @@ def test_monitor_utf8(kind, expected):
 @pytest.mark.parametrize("field", ["geminireset_status_url", "geminireset_resets_url", "antigravityreset_url", "proxy_url"])
 def test_monitor_url_validation(field):
     invalid = ["file:///tmp/data", "ftp://host", "socks5://localhost:1080", "http://", "https:///path",
+               "https://xn--a.example/api", "http://proxy.xn--a.example:3128",
                "http://:80", "https://host:99999", "http://bad..host", " https://host", "https://host ",
                "http://ho st", "http://host/\npath", "http://host/\x00", "https://host/\x7f", " "]
     if field != "proxy_url":
@@ -58,12 +59,14 @@ def test_monitor_url_validation(field):
     for value in invalid:
         with pytest.raises(ValidationError):
             MonitorSettings(**{field: value})
-    for value in ["http://localhost:8080", "https://example.com/path?q=1", "http://[::1]:3128"]:
+    for value in ["http://localhost:8080", "https://example.com/path?q=1", "http://[::1]:3128",
+                  "https://例子.example/api", "https://xn--fsqu00a.example/api"]:
         assert getattr(MonitorSettings(**{field: value}), field) == value
     assert MonitorSettings(proxy_url="").proxy_url == ""
 
 
-@pytest.mark.parametrize("field,url", [("proxy_url", "socks5://localhost"), ("antigravityreset_url", "file:///tmp/data")])
+@pytest.mark.parametrize("field,url", [("proxy_url", "socks5://localhost"), ("antigravityreset_url", "file:///tmp/data"),
+                                       ("proxy_url", "http://xn--a.example"), ("antigravityreset_url", "https://xn--a.example/api")])
 def test_fetch_validates_before_request(field, url):
     settings = MonitorSettings().model_copy(update={field: url})
     session = Mock()

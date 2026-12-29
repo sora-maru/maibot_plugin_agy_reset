@@ -28,6 +28,7 @@ def valid_http_url(value: str) -> bool:
         if ":" in host:
             return True
         domain = host.encode("idna").decode("ascii").removesuffix(".")
+        domain.encode("ascii").decode("idna")
         return len(domain) <= 253 and all(
             re.fullmatch(r"(?!-)[a-zA-Z0-9-]{1,63}(?<!-)", label) for label in domain.split(".")
         )

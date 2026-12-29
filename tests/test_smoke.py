@@ -62,15 +62,19 @@ def test_config_labels():
 
 
 def test_commands():
-    commands = {item["name"]: item["metadata"] for item in create_plugin().get_components() if item["type"] == "COMMAND"}
-    assert set(commands) == {"agy", "agy_sub", "agy_unsub", "agy_timer"}
+    components = create_plugin().get_components()
+    hook, = [item for item in components if item["type"] == "HOOK_HANDLER"]
+    assert hook["name"] == "agy_at_command_rewrite" and hook["metadata"]["hook"] == "chat.receive.after_process"
+    commands = {item["name"]: item["metadata"] for item in components if item["type"] == "COMMAND"}
+    assert list(commands) == ["agy_sub", "agy_unsub", "agy_timer", "agy"]
+    aliases = {"agy": ["反重力", "额度重置", "agy状态", "额度状态"], "agy_sub": ["订阅反重力", "订阅重置", "订阅额度"],
+               "agy_unsub": ["退订反重力", "取消订阅重置", "取消订阅额度"], "agy_timer": ["反重力倒计时", "额度提醒", "额度倒计时"]}
     for name, metadata in commands.items():
-        aliases = metadata["aliases"]
-        assert all(HAN.search(alias) for alias in aliases)
-        for keyword in (name, *aliases):
-            for prefix in ("/", "@bot /", "@bot ", ""):
-                request = prefix + keyword + (" 30分钟" if name == "agy_timer" else "")
-                assert [key for key, info in commands.items() if re.fullmatch(info["command_pattern"], request)] == [name]
+        assert metadata["aliases"] == []
+        for keyword in (name, *aliases[name]):
+            request = keyword + (" 30分钟" if name == "agy_timer" else "")
+            assert not any(re.search(info["command_pattern"], request) for info in commands.values())
+            assert [key for key, info in commands.items() if re.search(info["command_pattern"], "/" + request)] == [name]
 
 
 def test_private_webui_bindings():

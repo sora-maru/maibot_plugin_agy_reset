@@ -10,7 +10,7 @@
 
 ## 命令
 
-所有命令及中英文别名同时支持 /xxx 和 @机器人 xxx 两种触发，例如 /agy check、@机器人 /agy check、@机器人 agy check、@机器人 反重力 刷新、@机器人 agy_timer 2h。Host 1.5.0 已剥离提及时，插件依据结构化提及和原始正文继续校验；Host 1.4.x 保留前导提及时同样支持。没有 / 且没有明确指向机器人的 @ 时按普通聊天放行；@其他群友不会被误判为命令。
+所有中英文命令都支持 `/xxx`、`@机器人 xxx` 和 `@机器人 /xxx`。例如 `/agy check`、`@机器人 反重力 刷新`、`@机器人 /agy_timer 2h`。请使用聊天平台的提及功能选中机器人；手打昵称本身不算提及。普通聊天、没有前缀的命令和提及其他群友的消息不会触发插件。
 
 | 命令 | 别名或示例 | 作用 |
 |---|---|---|
@@ -48,4 +48,3 @@
 - 运行 `python -m pytest tests -q`、`python tools/check_host_contract.py --host <Host根目录>`、`python tools/check_host_loader.py --host-root <Host根目录> --sdk-root <SDK根目录>`。干净仓库执行 `python tools/package_plugin.py --git <Git绝对路径>`，输出到 `dist/`。
 
 </details>
-

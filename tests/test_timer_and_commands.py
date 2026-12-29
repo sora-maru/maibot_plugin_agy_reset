@@ -74,7 +74,7 @@ def test_commands_and_acl(plugin, event):
         service.state.stats = {"resets": 31}
         service.poll_once = AsyncMock(return_value=dict(ok=True, endpoints=3, successes=2, new_count=1, silent=False))
         assert "总次数 31" in (await plugin.handle_agy("room", text="/agy"))[1]
-        assert event.url in (await plugin.handle_agy("room", matched_groups={"slash": "/", "args": "历史 1"}))[1]
+        assert event.url in (await plugin.handle_agy("room", text="/agy 历史 1", matched_groups={"args": "历史 1"}))[1]
         plugin.config.commands.admin_ids = ["a"]
         assert "2/3" in (await plugin.handle_agy("room", text="/agy check", user_id="a"))[1]
         context = {"message": {"message_info": {"group_info": {"group_id": "g"}, "user_info": {"user_id": "a"}}}}

@@ -7,47 +7,54 @@ from .sources import event_time
 from .translator import BEIJING, display_time
 
 
-def leading_mention(raw, account_id: str) -> bool | None:
+def component_field(component, key):
+    if isinstance(component, dict):
+        data = component.get("data")
+        if isinstance(data, dict):
+            return data.get(key, component.get(key))
+        if key == "text" and isinstance(data, str):
+            return data
+        return component.get(key)
+    return getattr(component, key, None)
+
+
+def mentioned_command(message: dict) -> str:
+    text = message.get("processed_plain_text")
+    if not isinstance(text, str):
+        return ""
+    text = text.strip()
+    if not text.startswith("@"):
+        return ""
+    raw = message.get("raw_message")
     if isinstance(raw, dict):
         raw = raw.get("components")
     components = getattr(raw, "components", raw)
     if not isinstance(components, (list, tuple)):
-        return None
+        components = ()
+    account_id = message.get("account_id")
+    confirmed = message.get("is_at") is True or message.get("is_mentioned") is True
     leading = True
     for component in components:
-        if isinstance(component, dict):
-            kind = component.get("type")
-            data = component.get("data", component)
-            text = data.get("text") if isinstance(data, dict) else data
-            target = data.get("target_user_id") if isinstance(data, dict) else None
-        else:
-            kind = getattr(component, "type", type(component).__name__)
-            text = getattr(component, "text", None)
-            target = getattr(component, "target_user_id", None)
-        if kind in ("text", "TextComponent") and isinstance(text, str) and not text.strip():
+        kind = component_field(component, "type") or type(component).__name__
+        content = component_field(component, "text")
+        if kind in ("text", "TextComponent") and isinstance(content, str) and not content.strip():
             continue
         if kind in ("at", "AtComponent"):
-            return leading and target is not None and str(target) == account_id
+            if not leading:
+                return ""
+            target = component_field(component, "target_user_id")
+            if account_id not in (None, ""):
+                confirmed = target is not None and str(target) == str(account_id)
+            if not confirmed:
+                return ""
+            name = component_field(component, "target_user_cardname") or component_field(component, "target_user_nickname")
+            if isinstance(name, str) and name and text.startswith(f"@{name}"):
+                remainder = text[len(name) + 1:]
+                return remainder.lstrip() if remainder and remainder[0].isspace() else ""
+            break
         leading = False
-    return None
-
-
-def is_command_trigger(context: dict) -> bool:
-    message = context.get("message") or {}
-    groups = context.get("matched_groups") or {}
-    text = (context.get("text") or "").lstrip()
-    processed = (message.get("processed_plain_text") or "").lstrip()
-    account_id = context.get("account_id") or message.get("account_id")
-    if account_id:
-        for layer in (context, message):
-            matched = leading_mention(layer.get("raw_message"), str(account_id))
-            if matched is not None:
-                return matched
-    if groups.get("slash") == "/" or groups.get("mention"):
-        return True
-    if processed.startswith(("/", "@")) or text.startswith(("/", "@")):
-        return True
-    return any(layer.get(key) is True for layer in (context, message) for key in ("is_at", "is_mentioned"))
+    parts = text.split(maxsplit=1)
+    return parts[1] if confirmed and len(parts) == 2 and len(parts[0]) > 1 else ""
 
 
 def target_from(stream: str, context: dict) -> Subscription:

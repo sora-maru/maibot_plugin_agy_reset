@@ -41,7 +41,9 @@
 
 ## 倒计时与权限
 
-四组命令（agy、agy_sub、agy_unsub、agy_timer）及全部中英文别名统一支持 [1m/xxx[0m、[1m@bot /xxx[0m 和 [1m@bot xxx[0m。正则捕获 mention、slash、args，并以完整边界避免 agy 抢占带下划线的命令。命令入口还会校验触发来源：必须有斜杠或明确的机器人提及；普通文本即使包含别名也不执行。结构化 raw_message 的前导 AtComponent 必须 target_user_id 等于 account_id；目标是其他群友时拒绝，即便 is_at/is_mentioned 标志为真也不放行。Host 已剥离前导提及时，结合 processed_plain_text、匹配到的 mention 或宿主标志兼容判断。
+四组命令按 `agy_sub`、`agy_unsub`、`agy_timer`、`agy` 注册。所有中英文名称都写入要求前导斜杠的完整正则，只捕获参数。注册时 `aliases=[]`，避免 Host 在执行插件之前按别名前缀将普通聊天标为命令。
+
+`chat.receive.after_process` 在命令匹配前检查前导提及。结构化提及存在且有机器人账号时，目标必须是机器人本人；指向其他人或仅在正文中提及均不改写。无法核对账号时须有宿主布尔标志 `is_at` 或 `is_mentioned` 明确为真。仅对本插件的完整命令，将 `@机器人 xxx` 和 `@机器人 /xxx` 统一为 `/xxx`，复制消息后只改展示正文。插件或聊天指令关闭时不改写。所有触发方式共用原有权限与冷却逻辑。
 
 命令和别名见 README。聊天指令只管理当前会话订阅。私聊可自助订退；群内仅 commands.admin_ids 名单成员可修改，只有名单为空且显式开启 allow_group_sub_by_anyone（默认关闭）时才放行普通群成员。个人提醒按平台和用户检查所有权与数量，聊天取消保留 cancelled 记录，管理台可删除非发送中记录。
 
