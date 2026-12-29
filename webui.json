@@ -1,0 +1,101 @@
+{
+  "schema_version": 2,
+  "required_capabilities": [
+    "custom_pages"
+  ],
+  "pages": [
+    {
+      "id": "agy_reset",
+      "title": "额度提醒",
+      "placement": "sidebar",
+      "icon": "chart",
+      "mode": "custom",
+      "entry": "webui/index.html",
+      "layout": "viewport",
+      "queries": {
+        "status": {
+          "api": "agy_web_status"
+        },
+        "events": {
+          "api": "agy_web_events"
+        },
+        "subscriptions": {
+          "api": "agy_web_subscriptions"
+        },
+        "timers": {
+          "api": "agy_web_timers"
+        },
+        "streams": {
+          "api": "agy_web_streams",
+          "parameters": {
+            "scope": {
+              "type": "string",
+              "max_length": 12,
+              "required": false
+            },
+            "platform": {
+              "type": "string",
+              "max_length": 32,
+              "required": false
+            }
+          }
+        }
+      },
+      "actions": {
+        "refresh": {
+          "api": "agy_web_refresh"
+        },
+        "subscribe": {
+          "api": "agy_web_subscribe",
+          "parameters": {
+            "stream_id": {
+              "type": "string",
+              "max_length": 128,
+              "required": true
+            }
+          }
+        },
+        "unsubscribe": {
+          "api": "agy_web_unsubscribe",
+          "parameters": {
+            "stream_id": {
+              "type": "string",
+              "max_length": 128,
+              "required": true
+            }
+          }
+        },
+        "add_timer": {
+          "api": "agy_web_add_timer",
+          "parameters": {
+            "stream_id": {
+              "type": "string",
+              "max_length": 128,
+              "required": true
+            },
+            "user_id": {
+              "type": "string",
+              "max_length": 64,
+              "required": true
+            },
+            "duration": {
+              "type": "string",
+              "max_length": 24,
+              "required": true
+            }
+          }
+        },
+        "cancel_timer": {
+          "api": "agy_web_cancel_timer",
+          "parameters": {
+            "timer_id": {
+              "type": "string",
+              "max_length": 64,
+              "required": true
+            }
+          }
+        }
+      }
+    }
+  ]
+}

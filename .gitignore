@@ -1,0 +1,13 @@
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.venv/
+.deps/
+*.py[cod]
+*.pyc
+*.log
+config.toml
+data/
+dist/
+*.zip
+*.zip.sha256

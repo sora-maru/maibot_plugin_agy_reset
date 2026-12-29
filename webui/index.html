@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>额度提醒 · Antigravity</title>
+<style>
+:root { color-scheme: light dark; --bg:#f5f7fb; --surface:#fff; --ink:#172742; --muted:#566681; --line:#dce3ee; --accent:#2854b8 }
+@media (prefers-color-scheme:dark) {
+  :root { --bg:#121824; --surface:#1a2435; --ink:#edf2ff; --muted:#b4c3dc; --line:#324158; --accent:#aac6ff }
+}
+* { box-sizing:border-box }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.65 system-ui,sans-serif }
+main { width:min(800px,92%); margin:clamp(24px,7vh,72px) auto }
+header,li { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
+h1 { margin:2px 0; font-size:clamp(24px,5vw,34px); line-height:1.3 }
+small { letter-spacing:.14em; color:var(--accent); font-weight:650 }
+button { background:var(--surface); color:var(--accent); border:1px solid var(--line); font:inherit; padding:7px 16px; border-radius:9px; cursor:pointer }
+button:hover { border-color:currentColor }
+button:disabled { opacity:.6; cursor:default }
+p,span { color:var(--muted) }
+section { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:20px 24px; margin:24px 0 }
+h2 { font-size:17px; margin:0 0 10px }
+ul { padding:0; margin:0 }
+li { padding:14px 0; border-top:1px solid var(--line); overflow-wrap:anywhere }
+li:last-child { padding-bottom:0 }
+code { color:var(--accent) }
+</style>
+</head>
+<body>
+<main>
+<header><div><small>ANTIGRAVITY · 只读预览</small><h1>额度提醒</h1></div><button id="refresh" type="button">刷新状态</button></header>
+<p role="status" id="status">正在连接 MaiBot…</p>
+<section>
+<h2>监控配置</h2>
+<ul>
+<li>geminireset.com<span id="gemini">待连接</span></li>
+<li>antigravityreset.org<span id="agy">待连接</span></li>
+<li>轮询间隔<span id="interval">待连接</span></li>
+</ul>
+</section>
+<h2>如何确认额度到账？</h2>
+<p>公开公告不代表个人额度已更新。请在 Antigravity 中查看 <code>Settings → Usage</code>，或输入 <code>/usage</code>。</p>
+</main>
+<script>
+const element = id => document.getElementById(id);
+const refresh = element('refresh');
+async function loadStatus() {
+  if (refresh.disabled) return;
+  refresh.disabled = true;
+  try {
+    if (typeof maibot === 'undefined') {
+      element('status').textContent = '请从 MaiBot 侧栏打开此页面，以读取插件配置。';
+      return;
+    }
+    await maibot.ready;
+    const data = await maibot.query('status', {});
+    element('gemini').textContent = data.geminireset ? '已选择' : '未选择';
+    element('agy').textContent = data.antigravityreset ? '已选择' : '未选择';
+    element('interval').textContent = data.interval_seconds + ' 秒';
+    element('status').textContent = '配置已读取。预览版暂不自动轮询、订阅或发送倒计时提醒。';
+  } catch {
+    element('status').textContent = '无法读取当前配置，请检查插件是否已加载后重试。';
+  } finally {
+    refresh.disabled = false;
+  }
+}
+refresh.addEventListener('click', loadStatus);
+loadStatus();
+</script>
+</body>
+</html>
