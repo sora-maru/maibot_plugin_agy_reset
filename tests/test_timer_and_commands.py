@@ -32,6 +32,35 @@ def test_absolute(text, hour, minute):
     assert label == "备注"
 
 
+@pytest.mark.parametrize("zone,day,hour,minute", [
+    ("UTC+9", 1, 17, 30), ("UTC-05:00", 2, 7, 30), ("+05:30", 1, 21, 0),
+])
+def test_parenthesized_offsets(zone, day, hour, minute):
+    now = datetime(2029, 1, 1, 12, tzinfo=BEIJING)
+    due, label = parse_timer(f"18:30 ({zone}) 备注", int(now.timestamp()))
+    assert datetime.fromtimestamp(due, BEIJING) == now.replace(day=day, hour=hour, minute=minute)
+    assert label == "备注"
+    with pytest.raises(ValueError, match="冲突"):
+        parse_timer(f"18:30 ({zone}) 20:00", int(now.timestamp()))
+
+
+@pytest.mark.parametrize("zone", ["America/New_York", "Unknown/Zone", "UTC+25:00"])
+def test_unsupported_parenthesized_zone(zone):
+    with pytest.raises(ValueError, match="时区"):
+        parse_timer(f"18:30 ({zone})")
+
+
+@pytest.mark.parametrize("start,limit", [("2029-01-01", "2039-01-01"), ("2028-02-29", "2038-02-28")])
+def test_ten_calendar_year_limit(start, limit):
+    now = int(datetime.fromisoformat(start + " 12:00").replace(tzinfo=BEIJING).timestamp())
+    expected = int(datetime.fromisoformat(limit + " 12:00").replace(tzinfo=BEIJING).timestamp())
+    assert parse_timer(limit + " 12:00", now) == (expected, "")
+    with pytest.raises(ValueError, match="十年"):
+        parse_timer(limit + " 12:01", now)
+    with pytest.raises(ValueError, match="十年"):
+        parse_timer(datetime.fromtimestamp(expected + 86400, BEIJING).strftime("%Y-%m-%d %H:%M"), now)
+
+
 @pytest.mark.parametrize("text", ["-1h", "0m", "", "bad", "25:00", "2020-01-01 10:00", "2026-02-30 23:00"])
 def test_invalid(text):
     with pytest.raises(ValueError):

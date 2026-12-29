@@ -1,4 +1,5 @@
 import re
+from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 
 from .translator import BEIJING
@@ -17,20 +18,19 @@ def parse_timer(value: str, now: int | None = None) -> tuple[int, str]:
     if not value or len(value) > 200:
         raise ValueError("请填写不超过二百字的时间或限额文本。")
     current = datetime.now(BEIJING) if now is None else datetime.fromtimestamp(now, BEIJING)
-    clocks = list(CLOCK.finditer(value))
+    clock = CLOCK.search(value)
     matches = list(DURATION.finditer(value))
-    if len(clocks) > 1 or (clocks and matches):
-        raise ValueError("时间表达式冲突，请只填写一个时长或时刻。")
-    if clocks:
-        clock = clocks[0]
+    if clock:
         date, hour_text, minute, second, period, zone = clock.groups()
         start, end = clock.span()
-        wrapped = re.match(r"[ ]*[(（][ ]*([a-zA-Z]+|[+-][0-9:]+)[ ]*[)）]", value[end:])
+        wrapped = re.match(r"\s*[(（]\s*([a-zA-Z+_-][a-zA-Z0-9_./:+-]*)\s*[)）]", value[end:])
         if wrapped:
-            if zone or not re.fullmatch(r"Z|UTC|[+-][0-9]{2}:?[0-9]{2}", wrapped[1], re.I):
+            if zone:
                 raise ValueError("无法识别时区，请使用 UTC、Z 或数字时差。")
             zone = wrapped[1]
             end += wrapped.end()
+        if matches or CLOCK.search(value, end):
+            raise ValueError("时间表达式冲突，请只填写一个时长或时刻。")
         suffix = value[end:].strip()
         if re.match(r"(?:[A-Za-z]{1,8}\b|[A-Za-z_]+/|[+-]\d|:)", suffix) and not re.match(r"resets?\b", suffix, re.I):
             raise ValueError("无法识别时区，请使用北京时间、UTC、Z 或数字时差。")
@@ -39,11 +39,14 @@ def parse_timer(value: str, now: int | None = None) -> tuple[int, str]:
             if zone.upper() in ("UTC", "Z"):
                 tz = timezone.utc
             else:
-                offset = zone.replace(":", "")
-                if int(offset[1:3]) > 23 or int(offset[3:]) > 59:
+                offset = re.fullmatch(r"(?:UTC)?([+-])([0-9]{1,2})(?::?([0-9]{2}))?", zone, re.I)
+                if not offset:
+                    raise ValueError("无法识别时区，请使用 UTC、Z 或数字时差。")
+                hours, minutes = int(offset[2]), int(offset[3] or 0)
+                if hours > 23 or minutes > 59:
                     raise ValueError("时区偏移无效。")
-                delta = timedelta(hours=int(offset[1:3]), minutes=int(offset[3:]))
-                tz = timezone(delta if zone[0] == "+" else -delta)
+                delta = timedelta(hours=hours, minutes=minutes)
+                tz = timezone(delta if offset[1] == "+" else -delta)
         hour = int(hour_text)
         if period:
             if not 1 <= hour <= 12:
@@ -71,7 +74,9 @@ def parse_timer(value: str, now: int | None = None) -> tuple[int, str]:
         due = current + timedelta(seconds=seconds)
     if due <= current:
         raise ValueError("到期时间必须晚于当前时间。")
-    if due - current > timedelta(days=3653):
+    limit_year = current.year + 10
+    limit_day = min(current.day, monthrange(limit_year, current.month)[1])
+    if due > current.replace(year=limit_year, day=limit_day):
         raise ValueError("到期时间超出支持范围，请设置在十年内。")
     before = PREFIX.sub("", value[:start]).strip()
     after = re.sub(r"^\s*(?:后\s*)?重置", "", value[end:]).strip()
