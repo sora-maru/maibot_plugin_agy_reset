@@ -24,7 +24,14 @@ def parse_timer(value: str, now: int | None = None) -> tuple[int, str]:
     if clocks:
         clock = clocks[0]
         date, hour_text, minute, second, period, zone = clock.groups()
-        suffix = value[clock.end():].strip()
+        start, end = clock.span()
+        wrapped = re.match(r"[ ]*[(（][ ]*([a-zA-Z]+|[+-][0-9:]+)[ ]*[)）]", value[end:])
+        if wrapped:
+            if zone or not re.fullmatch(r"Z|UTC|[+-][0-9]{2}:?[0-9]{2}", wrapped[1], re.I):
+                raise ValueError("无法识别时区，请使用 UTC、Z 或数字时差。")
+            zone = wrapped[1]
+            end += wrapped.end()
+        suffix = value[end:].strip()
         if re.match(r"(?:[A-Za-z]{1,8}\b|[A-Za-z_]+/|[+-]\d|:)", suffix) and not re.match(r"resets?\b", suffix, re.I):
             raise ValueError("无法识别时区，请使用北京时间、UTC、Z 或数字时差。")
         tz = BEIJING
@@ -49,7 +56,6 @@ def parse_timer(value: str, now: int | None = None) -> tuple[int, str]:
             raise ValueError("日期或时刻无效。") from error
         if not date and due <= current:
             due += timedelta(days=1)
-        start, end = clock.span()
     else:
         if not matches or re.search(r"[-+.0-9]$", value[:matches[0].start()]):
             raise ValueError("无法识别时间，请使用 4h30m、90分钟 或 Reset at 18:30。")
@@ -65,10 +71,13 @@ def parse_timer(value: str, now: int | None = None) -> tuple[int, str]:
         due = current + timedelta(seconds=seconds)
     if due <= current:
         raise ValueError("到期时间必须晚于当前时间。")
+    if due - current > timedelta(days=3653):
+        raise ValueError("到期时间超出支持范围，请设置在十年内。")
     before = PREFIX.sub("", value[:start]).strip()
     after = re.sub(r"^\s*(?:后\s*)?重置", "", value[end:]).strip()
     try:
         due_epoch = int(due.astimezone(BEIJING).timestamp())
+        datetime.fromtimestamp(due_epoch, BEIJING)
     except (ValueError, OverflowError, OSError) as error:
         raise ValueError("时间超出支持范围。") from error
     return due_epoch, " ".join(filter(None, (before, after)))

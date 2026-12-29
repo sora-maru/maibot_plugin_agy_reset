@@ -205,6 +205,7 @@ class ResetService:
             if monitor.antigravityreset_enabled:
                 endpoints.append("monitor")
             silent_count = 0
+            silent_claimed_keys: set[str] = set()
 
             async def request(endpoint):
                 try:
@@ -235,7 +236,7 @@ class ResetService:
                         self.state.service_status = status.meta.get("service_status", self.state.service_status)
                         self.state.pending_promises = status.meta.get("pending_promises", [])
                     for event in sorted(events, key=event_time):
-                        new_count += await self.accept(event, silent)
+                        new_count += await self.accept(event, silent, silent_claimed_keys)
                     if first:
                         self.state.baselined_endpoints.append(status.endpoint)
                 if successes:
@@ -250,7 +251,8 @@ class ResetService:
             return {"ok": successes > 0, "successes": successes, "endpoints": len(endpoints),
                     "new_count": new_count, "silent": bool(successes and silent_count == successes), "silent_count": silent_count}
 
-    async def accept(self, event: NormalizedEvent, silent: bool = False) -> bool:
+    async def accept(self, event: NormalizedEvent, silent: bool = False,
+                     silent_claimed_keys: set[str] | None = None) -> bool:
         if not self.active:
             return False
         with self.operation() as generation:
@@ -259,15 +261,25 @@ class ResetService:
                     return False
                 key = event.dedup_key
                 existing = self._event(key)
-                if existing:
-                    existing.enrich(event)
-                    return False
-                if key in self.state.seen_keys:
-                    return False
+                promote = not silent and silent_claimed_keys is not None and key in silent_claimed_keys
+                if promote:
+                    silent_claimed_keys.remove(key)
+                    if existing:
+                        event.enrich(existing)
+                        event.seen_at = existing.seen_at
+                        self.state.queued_events.pop(key, None)
+                else:
+                    if existing:
+                        existing.enrich(event)
+                        return False
+                    if key in self.state.seen_keys:
+                        return False
+                    if silent and silent_claimed_keys is not None:
+                        silent_claimed_keys.add(key)
+                    self.state.seen_keys.append(key)
+                    del self.state.seen_keys[:-2000]
                 event.seen_at = event.seen_at or timestamp()
                 self.state.events[key] = event
-                self.state.seen_keys.append(key)
-                del self.state.seen_keys[:-2000]
                 if not silent and self.settings.notification.enabled:
                     for target in self.state.subscriptions.values():
                         if target.enabled and event.kind in target.event_types:
@@ -276,7 +288,7 @@ class ResetService:
                 self._trim()
                 if not silent:
                     self.save()
-                return True
+                return not promote
 
     def _event(self, key: str) -> NormalizedEvent | None:
         return self.state.events.get(key) or self.state.queued_events.get(key)

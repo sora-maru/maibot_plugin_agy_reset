@@ -1,12 +1,14 @@
 import asyncio
+import importlib.util
 import json
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
 from agy_reset_core import webui_api
-from agy_reset_core.commands import report_text
+from agy_reset_core.commands import report_text, timer_line
 from agy_reset_core.models import PendingDelivery, PluginState, Subscription, TimerItem
 from agy_reset_core.sources import parse
 from agy_reset_core.timer_parser import parse_timer
@@ -173,6 +175,96 @@ def test_poll_outcomes(plugin, total, success, label):
         assert label in report_text(report)
         assert label in (await plugin.handle_agy("room", args="check"))[1]
         assert label in (await plugin.web_refresh())["summary"]
+
+    asyncio.run(check())
+
+
+def test_incident_sanitization_and_legacy_health(plugin):
+    meta = {}
+    payload = {"last_reset": None, "service_status": {
+        "ok": [], "active_incidents": [None, 123, "outage", {"title": "slow", "extra": [1]}, {"text": []}],
+    }}
+    records = parse("status", json.dumps(payload).encode(), meta)
+    assert [record.text for record in records] == ["outage", "slow"]
+    assert meta["service_status"]["active_incidents"] == ["outage", "slow"]
+    assert meta["service_status"]["ok"] is None and meta["skipped_records"] == 3
+    plugin.service.state.service_status = payload["service_status"]
+    assert "Google AI 服务：未知" in asyncio.run(plugin.handle_agy("room"))[1]
+
+
+def test_host_150_json_limits(plugin):
+    path = Path(__file__).resolve().parents[3] / "work/pa-host-1.5.0/src/plugin_runtime/webui_schema.py"
+    if not path.is_file():
+        pytest.skip("需要本地 Host 1.5.0 源码")
+    spec = importlib.util.spec_from_file_location("agy_host_webui_schema", path)
+    host = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(host)
+    nested = "deep"
+    for _ in range(30):
+        nested = {"child": nested}
+    large = {"nested": nested, "long": "文" * 5000, "values": [[0] * 150 for _ in range(200)]}
+    with pytest.raises(ValueError):
+        host.validate_json(large, max_bytes=512 * 1024)
+    meta = {}
+    parse("status", json.dumps({"last_reset": None, "stats": large, "monitor": large}).encode(), meta)
+    host.validate_json(meta, max_depth=6, max_bytes=512 * 1024)
+    assert len(meta["stats"]["long"]) == 2048 and len(meta["stats"]["values"][0]) <= 100
+    state = plugin.service.state
+    state.stats = large
+    state.service_status = {"ok": True, "extra": large}
+    record, = parse("monitor", json.dumps({"events": [{"kind": "reset", "text": "new", "verification": large}]}).encode())
+    host.validate_json(record.verification, max_depth=6, max_bytes=512 * 1024)
+    for index in range(15):
+        state.events[str(index)] = record.model_copy(update={"dedup_key": str(index)})
+    host.validate_json(asyncio.run(plugin.web_status()), max_bytes=512 * 1024)
+    offset = 0
+    total = 0
+    while offset is not None:
+        response = asyncio.run(plugin.web_events(offset))
+        assert response["items"] and webui_api.node_count(response) <= 8000
+        host.validate_json(response, max_bytes=512 * 1024)
+        total += len(response["items"])
+        offset = response["next_offset"]
+    assert total == len(state.events)
+
+
+def test_timer_limits_and_parenthesized_zone():
+    now = int(datetime(2027, 1, 1, 12, tzinfo=BEIJING).timestamp())
+    assert parse_timer("18:30 (UTC) 备注", now) == parse_timer("18:30 UTC 备注", now)
+    for value in ("18:30 (PST)", "18:30 (EST)", "9999-01-01 12:30", "4000d"):
+        with pytest.raises(ValueError, match="时区|范围"):
+            parse_timer(value, now)
+    item = TimerItem(timer_id="old", target=Subscription(stream_id="demo"), due_at=10 ** 30)
+    assert "到期时间无效" in timer_line(item)
+
+
+@pytest.mark.parametrize("background", [True, False])
+def test_cancelled_web_job_is_terminal(plugin, monkeypatch, background):
+    async def check():
+        started = asyncio.Event()
+
+        async def blocked():
+            started.set()
+            await asyncio.sleep(30)
+
+        monkeypatch.setattr(webui_api, "JOB_WAIT", 0 if background else 5)
+        request = asyncio.create_task(plugin.web.run_job(blocked))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        if background:
+            ticket = await request
+            assert ticket["pending"]
+        task, = plugin.service.tasks
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        if background:
+            result = (await plugin.web_status())["jobs"][ticket["job_id"]]
+            assert not plugin.service.web_jobs[ticket["job_id"]]["pending"]
+        else:
+            result = await request
+            assert not plugin.service.web_jobs
+        assert result == {"ok": False, "error": "任务已取消"}
+        await plugin.service.close()
 
     asyncio.run(check())
 

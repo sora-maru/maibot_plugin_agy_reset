@@ -50,7 +50,8 @@ def overview(service: ResetService) -> str:
         health = ("正常" if status.ok else "失败 " + status.error) if status else "待检查"
         lines.append(f"{name}：{health if enabled else '关闭'}")
     google = state.service_status
-    health = {True: "正常", False: "异常"}.get(google.get("ok"), "未知")
+    healthy = google.get("ok")
+    health = "正常" if healthy is True else "异常" if healthy is False else "未知"
     lines.append(f"Google AI 服务：{health}；活跃故障：{google.get('active_incidents') or '无'}")
     stats = state.translator_status
     health = stats['last_status'] if service.settings.ai_translation.enabled else '已关闭'
@@ -59,8 +60,11 @@ def overview(service: ResetService) -> str:
 
 
 def timer_line(timer) -> str:
-    at = datetime.fromtimestamp(timer.due_at, BEIJING)
-    return f"{timer.timer_id} · {at:%Y-%m-%d %H:%M} 北京时间 {timer.label} {'每日' if timer.repeat_daily else ''}".strip()
+    try:
+        at = datetime.fromtimestamp(timer.due_at, BEIJING).strftime("%Y-%m-%d %H:%M 北京时间")
+    except (ValueError, TypeError, OverflowError, OSError):
+        at = "到期时间无效"
+    return f"{timer.timer_id} · {at} {timer.label} {'每日' if timer.repeat_daily else ''}".strip()
 
 
 def report_text(report: dict) -> str:

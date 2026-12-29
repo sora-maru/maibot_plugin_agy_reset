@@ -75,8 +75,11 @@ function overview(data){
     const detail=values.map(item=>({status:'状态',resets:'历史',monitor:'公告'}[item.endpoint]+' · '+(item.ok?item.event_count+' 条 / '+item.latency_ms+' 毫秒':item.error)+' · '+when(item.checked_at))).join('；');
     card(title,state,detail||'暂无检查记录',enabled&&values.length&&count<keys.length);
   }
-  const incidents=google.active_incidents;
-  card('Google AI 服务',google.ok==null?'待检查':google.ok?'正常':'异常',Array.isArray(incidents)&&incidents.length?incidents.map(item=>item.title||item.name||item.text||String(item)).join('；'):google.checked_at?when(google.checked_at):'暂无服务记录',google.ok===false);
+  const raw=google.active_incidents;
+  const incidents=(Array.isArray(raw)?raw:[raw]).map(item=>typeof item==='string'?item:item?.title||item?.name||item?.text)
+    .filter(item=>typeof item==='string'&&item.trim()).join('；');
+  card('Google AI 服务',google.ok===true?'正常':google.ok===false?'异常':'待检查',
+    incidents||(google.checked_at?when(google.checked_at):'暂无服务记录'),google.ok===false);
   card('AI 翻译',data.ai_enabled===false?'已关闭':ai.last_status||'未调用','成功 '+(ai.total_success||0)+' · 降级 '+(ai.total_fallbacks||0)+' · 请求 '+(ai.total_attempts||0)+' '+(ai.last_error||''),!!ai.last_error);
   if(data.interval_seconds) byId('health').textContent=(data.running?'运行中':'已停止')+' · 每 '+data.interval_seconds+' 秒检查 · '+(data.baseline_complete?'已建档':'等待建档')+' · 待投递 '+data.pending_deliveries+' 条';
 }
@@ -188,7 +191,7 @@ async function run(name,control){
       await new Promise(resolve=>setTimeout(resolve,1500));
       result=(await request('query','status')).jobs[jobId];
     }
-    if(!result||result.message)throw Error(result?.message||'任务已停止');
+    if(!result||result.message||result.error)throw Error(result?.message||result?.error||'任务已停止');
     if(name==='test_translation'){byId('preview').textContent=result.text;byId('preview').hidden=false}
     else toast(result.summary||'未取得拉取结果');
     await load();

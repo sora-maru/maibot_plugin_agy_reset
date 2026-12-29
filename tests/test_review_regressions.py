@@ -3,7 +3,7 @@ import importlib.util
 import sys
 import threading
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from maibot_sdk import CONFIG_RELOAD_SCOPE_SELF
@@ -181,6 +181,113 @@ def test_cancelled_generation_can_retry(plugin, event):
         assert not runner.translator.tasks and not runner.state.pending_deliveries
         assert plugin.ctx.llm.generate.await_count == 2
         assert "成功重置" in plugin.ctx.send.text.call_args.args[0]
+        await runner.close()
+
+    asyncio.run(check())
+
+
+def test_disable_cancels_command_during_reply(plugin):
+    async def check():
+        started, release, replied = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+        async def blocked_send(text, stream):
+            started.set()
+            await release.wait()
+            replied.set()
+            return True
+
+        plugin.ctx.send.text.side_effect = blocked_send
+        command = asyncio.create_task(plugin.handle_agy("room"))
+        await asyncio.wait_for(started.wait(), 2)
+        assert command in plugin.service._inflight
+        config = plugin.get_default_config()
+        config["plugin"]["enabled"] = False
+        plugin.set_plugin_config(config)
+        await asyncio.wait_for(plugin.on_config_update(CONFIG_RELOAD_SCOPE_SELF, config, "2"), 2)
+        release.set()
+        await asyncio.sleep(0)
+        assert command.cancelled() and not replied.is_set()
+        assert not plugin.service._inflight and not plugin.service.tasks
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("first", ["monitor", "status"])
+def test_same_round_silent_claim_promoted_once(plugin, monkeypatch, first):
+    async def check():
+        runner = plugin.service
+        runner.subscribe(Subscription(stream_id="room"))
+        accepted = asyncio.Event()
+        original = runner.accept
+        phase = 1
+
+        async def observe(event, *args):
+            added = await original(event, *args)
+            if event.dedup_key == "shared":
+                accepted.set()
+            return added
+
+        async def fetch(session, endpoint, settings):
+            if phase == 1 or endpoint == "resets" or (phase == 2 and endpoint != "monitor"):
+                raise TimeoutError
+            keys = ["old-" + endpoint]
+            if phase >= 3:
+                if endpoint != first:
+                    await accepted.wait()
+                keys.extend(["shared", "shared"])
+            return SourceStatus(endpoint=endpoint, ok=True), [
+                NormalizedEvent(dedup_key=key, kind="reset", text=key, sources=[endpoint]) for key in keys]
+
+        monkeypatch.setattr(service, "fetch", fetch)
+        monkeypatch.setattr(runner, "accept", observe)
+        assert not (await runner.poll_once())["ok"]
+        phase = 2
+        await runner.poll_once()
+        assert runner.state.baselined_endpoints == ["monitor"]
+        phase = 3
+        assert (await asyncio.wait_for(runner.poll_once(), 2))["new_count"] == 2
+        await asyncio.gather(*runner.tasks)
+        assert (await runner.poll_once())["new_count"] == 0
+        await asyncio.gather(*runner.tasks)
+        assert set(runner.state.events["shared"].sources) == {"monitor", "status"}
+        assert runner.state.seen_keys.count("shared") == 1
+        plugin.ctx.send.text.assert_awaited_once()
+        assert "shared" in plugin.ctx.send.text.call_args.args[0]
+        assert "old-" not in plugin.ctx.send.text.call_args.args[0]
+        await runner.close()
+
+    asyncio.run(check())
+
+
+def test_invalid_http_success_does_not_baseline(plugin):
+    async def check():
+        runner = plugin.service
+        runner.settings.monitor.antigravityreset_enabled = False
+        runner.subscribe(Subscription(stream_id="room"))
+        session = Mock()
+        response = Mock(status=200, read=AsyncMock(side_effect=[
+            b'{"data":[null,{"kind":"reset","text":[]}]}',
+            b'{"data":[{"kind":"reset","text":"old"}]}',
+            b'{"data":[]}',
+        ]))
+
+        def get(url, **kwargs):
+            if url.endswith("status.json"):
+                raise TimeoutError
+            request = AsyncMock()
+            request.__aenter__.return_value = response
+            return request
+
+        session.get.side_effect = get
+        assert not (await runner.poll_once(session))["ok"]
+        status = runner.state.sources["resets"]
+        assert not status.ok and status.error == "全部 2 条记录解析失败"
+        assert not status.last_success_at and not runner.state.baselined_endpoints and not runner.state.baseline_complete
+        assert (await runner.poll_once(session))["silent"]
+        assert runner.state.baselined_endpoints == ["resets"] and len(runner.state.events) == 1
+        assert (await runner.poll_once(session))["ok"]
+        assert runner.state.sources["resets"].event_count == 0
+        assert not plugin.ctx.send.text.called and not runner.state.pending_deliveries
         await runner.close()
 
     asyncio.run(check())

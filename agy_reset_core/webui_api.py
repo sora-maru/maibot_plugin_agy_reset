@@ -6,44 +6,45 @@ from uuid import uuid4
 from .commands import ordered, report_text
 from .models import NormalizedEvent, Subscription
 from .service import ResetService, event_types as parse_types, stream_id_of
+from .sources import bounded_json
 from .translator import format_notice
 
 
 PAGE_LIMIT = 128 * 1024
+PAGE_NODES = 8000
 JOB_LIMIT = 16
 JOB_TIMEOUT = 150
 JOB_WAIT = 5
 
 
-def compact(value, depth=0):
-    if isinstance(value, str):
-        return value[:2048]
-    if isinstance(value, (dict, list)) and depth >= 5:
-        return None
+def node_count(value):
     if isinstance(value, dict):
-        return {str(key)[:64]: compact(item, depth + 1) for key, item in list(value.items())[:32]}
+        return 1 + sum(node_count(child) for child in value.values())
     if isinstance(value, list):
-        return [compact(item, depth + 1) for item in value[:16]]
-    return value
+        return 1 + sum(node_count(child) for child in value)
+    return 1
 
 
 def page(records, offset):
     if type(offset) is not int or offset < 0:
         raise ValueError("分页位置无效。")
     items = []
-    used = 0
+    used = 64
+    nodes = 3
     for record in records[offset:]:
-        data = record if isinstance(record, dict) else record.model_dump(mode="json")
-        item = compact(data)
+        data = record if isinstance(record, dict) else record.model_dump()
+        item = bounded_json(data, max_nodes=3000)
         size = len(json.dumps(item))
-        if size > PAGE_LIMIT:
+        if size + 66 > PAGE_LIMIT:
             item = {key: value for key, value in item.items() if key in (
                 "kind", "text", "title", "url", "stream_id", "timer_id", "label", "status", "user_id", "group_id")}
             item = {key: value[:512] for key, value in item.items() if isinstance(value, str)}
             item.update(sources=[], truncated=True)
             size = len(json.dumps(item))
-        if used + size + 2 > PAGE_LIMIT:
+        count = node_count(item)
+        if used + size + 2 > PAGE_LIMIT or nodes + count > PAGE_NODES:
             break
+        nodes += count
         used += size + 2
         items.append(item)
     next_offset = offset + len(items)
@@ -84,18 +85,18 @@ class WebUI:
             "geminireset": settings.monitor.geminireset_enabled,
             "antigravityreset": settings.monitor.antigravityreset_enabled,
             "sources": {key: value.model_dump(mode="json", exclude={"meta"}) for key, value in state.sources.items()},
-            "stats": compact(state.stats), "service_status": compact(state.service_status),
-            "translator_status": state.translator_status, "ai_enabled": settings.ai_translation.enabled,
+            "stats": bounded_json(state.stats), "service_status": bounded_json(state.service_status),
+            "translator_status": bounded_json(state.translator_status), "ai_enabled": settings.ai_translation.enabled,
             "subscriptions": len(state.subscriptions), "timers": len(state.timers),
             "pending_deliveries": len(state.pending_deliveries),
             "default_event_types": settings.notification.default_event_types,
         }
 
-        if len(json.dumps(data)) > 224 * 1024:
+        if node_count(data) > PAGE_NODES or len(json.dumps(data)) > 224 * 1024:
             data["stats"] = {}
             healthy = state.service_status.get("ok")
             data["service_status"] = {"ok": healthy if isinstance(healthy, bool) else None, "truncated": True}
-        if len(json.dumps(data)) > 224 * 1024:
+        if node_count(data) > PAGE_NODES or len(json.dumps(data)) > 224 * 1024:
             data.update(sources={}, translator_status={}, default_event_types=[])
         return data
 
@@ -131,24 +132,34 @@ class WebUI:
                 raise ValueError("后台任务繁忙，请稍后重试。")
             del jobs[finished]
         job_id = uuid4().hex
-        job = {"expires": time.monotonic() + JOB_TIMEOUT + 30, "result": {"pending": True, "job_id": job_id}}
+        job = {"expires": time.monotonic() + JOB_TIMEOUT + 30, "pending": True,
+               "result": {"pending": True, "job_id": job_id}}
+
+        def cancelled():
+            job.update(pending=False, result={"ok": False, "error": "任务已取消"})
 
         async def run():
             try:
                 async with asyncio.timeout(JOB_TIMEOUT):
                     result = await operation()
+            except asyncio.CancelledError:
+                cancelled()
+                raise
             except TimeoutError:
                 result = {"ok": False, "message": "操作超时，请稍后重试。"}
             except Exception as error:
                 result = {"ok": False, "message": type(error).__name__}
             if len(json.dumps(result)) > 12 * 1024:
                 result = {"ok": False, "message": "操作结果过大，请刷新后查看。"}
-            job["result"] = {**result, "job_id": job_id}
+            job.update(pending=False, result={**result, "job_id": job_id})
 
         task = self.service.spawn(run())
+        task.add_done_callback(lambda finished: cancelled() if finished.cancelled() else None)
         jobs[job_id] = job
         await asyncio.wait({task}, timeout=JOB_WAIT)
         if task.done():
+            if task.cancelled():
+                cancelled()
             jobs.pop(job_id, None)
         return job["result"]
 

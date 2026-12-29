@@ -40,17 +40,20 @@ class AgyResetPlugin(MaiBotPlugin):
         return WebUI(self.service)
 
     async def _command(self, name: str, stream_id: str, context: dict) -> tuple[bool, str, int]:
-        if not self.service or not self.service.active or not stream_id or not self.config.plugin.enabled or not self.config.commands.enabled:
+        service = self.service
+        if not service or not service.active or not stream_id or not self.config.plugin.enabled or not self.config.commands.enabled:
             return False, "", 0
-        generation = self.service._generation
-        try:
-            text = await execute(self.service, name, stream_id, context)
-        except ValueError as error:
-            text = str(error)
-        if not self.service or not self.service.active or self.service._generation != generation:
+        with service.operation() as generation:
+            try:
+                text = await execute(service, name, stream_id, context)
+            except ValueError as error:
+                text = str(error)
+            if not service.active or service._generation != generation:
+                return False, "", 0
+            sent = await self.ctx.send.text(text, stream_id)
+            if sent and service.active and service._generation == generation:
+                return True, text, 2
             return False, "", 0
-        sent = await self.ctx.send.text(text, stream_id)
-        return (True, text, 2) if sent else (False, "", 0)
 
     @Command("agy", description="查询额度和历史", aliases=["反重力", "额度重置", "agy状态", "额度状态"],
              pattern=r"^\s*(?:/agy|/?(?:反重力|额度重置|agy状态|额度状态))(?:\s+(?P<args>[\s\S]+))?\s*$")
