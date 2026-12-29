@@ -65,9 +65,9 @@ def test_commands():
     commands = {item["name"]: item["metadata"] for item in create_plugin().get_components() if item["type"] == "COMMAND"}
     assert set(commands) == {"agy", "agy_sub", "agy_unsub", "agy_timer"}
     for name, metadata in commands.items():
-        alias, = metadata["aliases"]
-        assert HAN.search(alias)
-        for text in ("/" + name, "/" + alias, alias):
+        aliases = metadata["aliases"]
+        assert all(HAN.search(alias) for alias in aliases)
+        for text in ("/" + name, *("/" + alias for alias in aliases), *aliases):
             request = text + (" 30分钟" if name == "agy_timer" else "")
             assert [key for key, info in commands.items() if re.fullmatch(info["command_pattern"], request)] == [name]
 
@@ -82,7 +82,7 @@ def test_private_webui_bindings():
     plugin = create_plugin()
     apis = {item["name"]: item["metadata"] for item in plugin.get_components() if item["type"] == "API"}
     bindings = [*page["queries"].values(), *page["actions"].values()]
-    assert set(apis) == {binding["api"] for binding in bindings} and len(apis) == len(bindings) == 10
+    assert set(apis) == {binding["api"] for binding in bindings} and len(apis) == len(bindings) == 12
     for binding in bindings:
         meta = apis[binding["api"]]
         assert meta["public"] is False
@@ -92,15 +92,17 @@ def test_private_webui_bindings():
             assert (param.default is inspect.Parameter.empty) == binding["parameters"][name]["required"]
 
 
-def test_lifecycle():
+def test_lifecycle(tmp_path):
     async def check():
         plugin = create_plugin()
         assert isinstance(plugin, MaiBotPlugin)
         plugin.set_plugin_config({})
-        plugin._ctx = SimpleNamespace(logger=Mock(), send=SimpleNamespace(text=AsyncMock(return_value=True)))
+        plugin._ctx = SimpleNamespace(paths=SimpleNamespace(data_dir=tmp_path), logger=Mock(), send=SimpleNamespace(text=AsyncMock(return_value=True)))
         await plugin.on_load()
-        assert (await plugin.web_status())["running"] is False
-        assert not (await plugin.web_subscribe("demo"))["ok"]
+        assert (await plugin.web_status())["running"] is True
+        session = plugin.service.session
+        assert len(plugin.tasks) == 2
+        assert (await plugin.web_subscribe("demo"))["ok"]
         assert (await plugin.handle_agy("demo"))[0]
         updated = plugin.get_default_config()
         updated["monitor"]["interval_seconds"] = 90
@@ -110,7 +112,8 @@ def test_lifecycle():
         assert (await plugin.web_status())["interval_seconds"] == 90
         assert not (await plugin.handle_agy("demo"))[0]
         await plugin.on_unload()
-        assert plugin.service is None
+        assert plugin.service is None and not plugin.tasks and session.closed
+        assert (tmp_path / "state.json").is_file()
 
     asyncio.run(check())
 

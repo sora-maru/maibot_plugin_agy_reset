@@ -1,72 +1,185 @@
 <!doctype html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="zh-CN"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>额度提醒 · Antigravity</title>
 <style>
-:root { color-scheme: light dark; --bg:#f5f7fb; --surface:#fff; --ink:#172742; --muted:#566681; --line:#dce3ee; --accent:#2854b8 }
-@media (prefers-color-scheme:dark) {
-  :root { --bg:#121824; --surface:#1a2435; --ink:#edf2ff; --muted:#b4c3dc; --line:#324158; --accent:#aac6ff }
-}
-* { box-sizing:border-box }
-body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.65 system-ui,sans-serif }
-main { width:min(800px,92%); margin:clamp(24px,7vh,72px) auto }
-header,li { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap }
-h1 { margin:2px 0; font-size:clamp(24px,5vw,34px); line-height:1.3 }
-small { letter-spacing:.14em; color:var(--accent); font-weight:650 }
-button { background:var(--surface); color:var(--accent); border:1px solid var(--line); font:inherit; padding:7px 16px; border-radius:9px; cursor:pointer }
-button:hover { border-color:currentColor }
-button:disabled { opacity:.6; cursor:default }
-p,span { color:var(--muted) }
-section { background:var(--surface); border:1px solid var(--line); border-radius:16px; padding:20px 24px; margin:24px 0 }
-h2 { font-size:17px; margin:0 0 10px }
-ul { padding:0; margin:0 }
-li { padding:14px 0; border-top:1px solid var(--line); overflow-wrap:anywhere }
-li:last-child { padding-bottom:0 }
-code { color:var(--accent) }
-</style>
-</head>
-<body>
+:root{color-scheme:light dark;--bg:#f4f6fa;--paper:white;--ink:#18263c;--dim:#596982;--line:#dae1eb;--accent:#155e64;--on:white;--soft:#e7f5f1;--warn:#b34828}
+@media(prefers-color-scheme:dark){:root{--bg:#101823;--paper:#192533;--ink:#f1f5ff;--dim:#aabbd1;--line:#33435a;--accent:#84e7d4;--on:#122321;--soft:#1f3b40;--warn:#ffb192}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,sans-serif}main{width:min(1120px,94%);margin:32px auto 90px}h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,4vw,36px);letter-spacing:-.04em}h2{font-size:19px}h3{font-size:15px}small,p{color:var(--dim)}small{font-size:13px}.brand{font:bold 12px system-ui;letter-spacing:.2em;color:var(--accent)}
+.row,header,nav,.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}header,.row{justify-content:space-between}button,input,select{font:inherit;color:inherit;border:1px solid var(--line);background:var(--paper);border-radius:9px;padding:8px 12px;min-width:0;max-width:100%}button{cursor:pointer;font-weight:550}button:hover{border-color:var(--accent)}button:disabled{opacity:.6;cursor:wait}.primary,nav button[aria-pressed=true]{background:var(--accent);color:var(--on);border-color:transparent}.danger,.bad{color:var(--warn)}a{color:var(--accent)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:22px 0 12px}article,.panel,dialog{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:20px;overflow-wrap:anywhere}article strong{display:block;font-size:21px;margin:10px 0;color:var(--accent)}article strong.bad{color:var(--warn)}nav{margin:26px 0 12px}nav button{flex:1}input[type=search]{flex:1;min-width:150px}.item{border-top:1px solid var(--line);margin-top:16px;padding-top:16px}.item p,pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:6px 0}.pill{display:inline-block;background:var(--soft);color:var(--accent);border-radius:8px;padding:3px 9px;font-size:13px}.empty{text-align:center;padding:48px 10px;color:var(--dim)}details{margin-top:8px}summary{cursor:pointer;color:var(--accent)}
+dialog{width:min(510px,94%);max-height:90dvh;color:var(--ink);padding:24px}dialog::backdrop{background:#0d192b77}form{display:grid;gap:12px}label:not(.check){display:grid;gap:4px;font-size:14px}label input{font-size:16px}input[type=checkbox]{accent-color:var(--accent)}fieldset{border:1px solid var(--line);border-radius:12px;margin:0;min-width:0}#toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);width:max-content;max-width:92vw;padding:12px 18px;border-radius:12px;background:var(--ink);color:var(--paper);overflow-wrap:anywhere}#preview{margin:12px 0}.row>div{min-width:0}[hidden]{display:none!important}
+@media(max-width:840px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}article,.panel{padding:14px}.grid{gap:9px}article strong{font-size:18px}.actions{gap:6px}}
+@media(max-width:540px){main{margin-top:16px}button,input,select{font-size:14px;padding:8px}nav{gap:5px}nav button{padding:9px 2px}.item .actions{width:100%}#search{flex-basis:100%}.grid{margin-top:14px}article{padding:11px}article h3{font-size:13px}}
+</style></head><body>
 <main>
-<header><div><small>ANTIGRAVITY · 只读预览</small><h1>额度提醒</h1></div><button id="refresh" type="button">刷新状态</button></header>
-<p role="status" id="status">正在连接 MaiBot…</p>
-<section>
-<h2>监控配置</h2>
-<ul>
-<li>geminireset.com<span id="gemini">待连接</span></li>
-<li>antigravityreset.org<span id="agy">待连接</span></li>
-<li>轮询间隔<span id="interval">待连接</span></li>
-</ul>
-</section>
-<h2>如何确认额度到账？</h2>
-<p>公开公告不代表个人额度已更新。请在 Antigravity 中查看 <code>Settings → Usage</code>，或输入 <code>/usage</code>。</p>
+<header><div><div class="brand">ANTIGRAVITY</div><h1>额度提醒</h1></div>
+<div class="actions"><button id="test">测试翻译</button><button class="primary" id="pull">立即拉取</button></div></header>
+<section class="grid" id="cards" aria-label="监控概况"></section>
+<p id="health" role="status">正在连接 MaiBot…</p><pre id="preview" class="panel" hidden></pre>
+<nav aria-label="管理视图"><button data-view="events">最新事件</button><button data-view="subscriptions">订阅管理</button><button data-view="timers">个人倒计时</button></nav>
+<section class="panel">
+<div class="actions"><input id="search" type="search" aria-label="搜索" placeholder="搜索标题、正文或来源"><select id="filter" aria-label="筛选"></select><button id="reload">刷新</button><button class="primary" id="create" hidden>新建</button></div>
+<div id="list"></div></section>
+<p style="margin-top:16px">公告不代表个人到账，请查看 Settings → Usage 或 /usage。倒计时时刻使用北京时间。</p>
 </main>
+<dialog id="editor"><form id="form"><h2 id="heading"></h2>
+<label>名称或备注<input id="label" maxlength="100"></label>
+<div class="actions"><label>平台<input required id="platform" maxlength="32" value="qq"></label><button type="button" id="discover">读取会话</button></div>
+<label>会话编号<input id="stream" list="streams" maxlength="128" required placeholder="输入编号或读取会话后选择"></label><datalist id="streams"></datalist>
+<label>群号（私聊留空）<input id="group" maxlength="64"></label><label>用户编号（个人提醒必填）<input id="user" maxlength="64"></label>
+<div id="subscriptionFields"><fieldset><legend>通知类型</legend><div class="actions" id="types"></div></fieldset><label class="check"><input type="checkbox" id="enabled">启用此订阅</label></div>
+<div id="timerFields"><label>倒计时或限额文本<input id="duration" maxlength="200" placeholder="例如 4h30m 或 Reset at 18:30"></label><label class="check"><input type="checkbox" id="daily">每天重复</label></div>
+<p id="error" class="bad" role="alert"></p><div class="row"><button type="button" id="back">取消</button><button class="primary" id="save">保存</button></div>
+</form></dialog>
+<dialog id="remove"><h2>确认删除？</h2><p id="question"></p><div class="row"><button id="keep">保留</button><button id="delete" class="danger">删除</button></div></dialog>
+<div id="toast" role="status" hidden></div>
 <script>
-const element = id => document.getElementById(id);
-const refresh = element('refresh');
-async function loadStatus() {
-  if (refresh.disabled) return;
-  refresh.disabled = true;
-  try {
-    if (typeof maibot === 'undefined') {
-      element('status').textContent = '请从 MaiBot 侧栏打开此页面，以读取插件配置。';
-      return;
-    }
+const byId=id=>document.getElementById(id);
+const types={reset:'额度重置',promise:'官方预告',limit:'规则变更',incident:'服务故障'};
+const filters={events:types,subscriptions:{on:'已启用',off:'已停用'},timers:{pending:'等待中',sending:'发送中',sent:'已发送',failed:'发送失败',cancelled:'已取消',daily:'每天重复'}};
+const names={events:'事件',subscriptions:'订阅',timers:'倒计时'};
+let queue=Promise.resolve(), generation=0, view='events', rows=[], statusData={}, editing, deleting, streams=[], toastTimer;
+function request(kind,name,args={}) {
+  const result=queue.then(async()=>{
+    if(typeof maibot==='undefined') throw Error('请从 MaiBot 侧栏打开额度提醒。');
     await maibot.ready;
-    const data = await maibot.query('status', {});
-    element('gemini').textContent = data.geminireset ? '已选择' : '未选择';
-    element('agy').textContent = data.antigravityreset ? '已选择' : '未选择';
-    element('interval').textContent = data.interval_seconds + ' 秒';
-    element('status').textContent = '配置已读取。预览版暂不自动轮询、订阅或发送倒计时提醒。';
-  } catch {
-    element('status').textContent = '无法读取当前配置，请检查插件是否已加载后重试。';
-  } finally {
-    refresh.disabled = false;
-  }
+    return kind==='query' && name==='status' ? maibot.query('status',{}) : maibot[kind](name,args);
+  });
+  queue=result.catch(()=>{});
+  return result;
 }
-refresh.addEventListener('click', loadStatus);
-loadStatus();
-</script>
-</body>
-</html>
+function node(tag,text,css='') {
+  const item=document.createElement(tag);
+  item.className=css; item.textContent=text; return item;
+}
+function toast(message){
+  clearTimeout(toastTimer); byId('toast').textContent=message; byId('toast').hidden=false;
+  toastTimer=setTimeout(()=>byId('toast').hidden=true,4500);
+}
+function when(value){
+  if(!value) return '时间未知';
+  const date=new Date(typeof value==='number'?value*1000:value);
+  return isNaN(date)?String(value):date.toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+}
+function card(title,value,note,bad=false){
+  const box=node('article','');
+  box.append(node('h3',title),node('strong',value,bad?'bad':''),node('small',note)); byId('cards').append(box);
+}
+function overview(data){
+  statusData=data; byId('cards').replaceChildren();
+  const sources=data.sources||{}, google=data.service_status||{}, ai=data.translator_status||{};
+  for(const [title,keys,enabled] of [['geminireset.com',['status','resets'],data.geminireset],['antigravityreset.org',['monitor'],data.antigravityreset]]){
+    const values=keys.map(key=>sources[key]).filter(Boolean), count=values.filter(item=>item.ok).length;
+    const state=enabled===false?'已关闭':!values.length?'待检查':count===keys.length?'正常':count?'部分异常':'无法连接';
+    const detail=values.map(item=>({status:'状态',resets:'历史',monitor:'公告'}[item.endpoint]+' · '+(item.ok?item.event_count+' 条 / '+item.latency_ms+' 毫秒':item.error)+' · '+when(item.checked_at))).join('；');
+    card(title,state,detail||'暂无检查记录',enabled&&values.length&&count<keys.length);
+  }
+  const incidents=google.active_incidents;
+  card('Google AI 服务',google.ok==null?'待检查':google.ok?'正常':'异常',Array.isArray(incidents)&&incidents.length?incidents.map(item=>item.title||item.name||item.text||String(item)).join('；'):google.checked_at?when(google.checked_at):'暂无服务记录',google.ok===false);
+  card('AI 翻译',data.ai_enabled===false?'已关闭':ai.last_status||'未调用','成功 '+(ai.total_success||0)+' · 降级 '+(ai.total_fallbacks||0)+' · 请求 '+(ai.total_attempts||0)+' '+(ai.last_error||''),!!ai.last_error);
+  if(data.interval_seconds) byId('health').textContent=(data.running?'运行中':'已停止')+' · 每 '+data.interval_seconds+' 秒检查 · '+(data.baseline_complete?'已建档':'等待建档')+' · 待投递 '+data.pending_deliveries+' 条';
+}
+function button(title,action,css=''){
+  const control=node('button',title,css); control.onclick=action; return control;
+}
+function render(){
+  const query=byId('search').value.trim().toLowerCase(), filter=byId('filter').value;
+  const list=byId('list'); list.replaceChildren();
+  for(const item of rows){
+    if(query&&!JSON.stringify(item).toLowerCase().includes(query)) continue;
+    const key=view==='events'?item.kind:view==='timers'?item.status:item.enabled?'on':'off';
+    if(filter && (filter==='daily'?!item.repeat_daily:filter!==key)) continue;
+    const box=node('div','','item'), head=node('div','','row'), actions=node('div','','actions');
+    head.append(node('span',filters[view][key]||key,'pill'),actions); box.append(head);
+    if(view==='events'){
+      const result=item.translation;
+      actions.append(node('small',when(item.at)+' · '+(!result?'未翻译':result.degraded?'降级直发':result.attempts?'已翻译':'原文直发')));
+      box.append(node('h3',item.title||types[item.kind]),node('p',result?.text||item.text),node('small',item.sources.join(' · ')));
+      if(result?.attempts&&!result.degraded){const detail=node('details','');detail.append(node('summary','查看英文原帖'),node('p',item.text));box.append(detail)}
+      if(item.url){try{const url=new URL(item.url);if(['https:','http:'].includes(url.protocol)){const link=node('a',item.tweet_id?'查看 X 原帖 ↗':'查看来源 ↗');link.href=url.href;link.target='_blank';link.rel='noopener noreferrer';actions.append(link)}}catch{}}
+    }else{
+      const timer=view==='timers', target=timer?item.target:item;
+      box.append(node('h3',item.label|| (timer?item.timer_id:target.stream_id)),node('p',timer?when(item.due_at)+(item.repeat_daily?' · 每天重复':' · 单次')+' '+(item.last_error||''):item.event_types.map(kind=>types[kind]).join('、')),
+        node('small',[target.platform,target.stream_id,target.group_id?'群 '+target.group_id:'私聊',target.user_id?'用户 '+target.user_id:''].filter(Boolean).join(' · ')));
+      if(!timer||key==='pending')actions.append(button('编辑',()=>openEditor(item)));
+      if(key!=='sending')actions.append(button('删除',()=>{deleting=item;byId('question').textContent='将删除'+names[view]+'：'+(item.label||item.timer_id||item.stream_id);byId('remove').showModal()},'danger'));
+    }
+    list.append(box);
+  }
+  if(!list.childElementCount) list.append(node('div',query||filter?'没有匹配的记录':'暂无'+names[view],'empty'));
+}
+async function load(){
+  const token=++generation, selected=view;
+  try{
+    const data=await request('query','status'); if(token!==generation)return;
+    overview(data);
+    const result=await request('query',selected); if(token!==generation)return;
+    rows=result.items;render();
+  }catch(error){if(token===generation)byId('health').textContent=error.message||'刷新失败，请重试。'}
+}
+function switchView(selected){
+  view=selected;rows=[];byId('search').value='';byId('search').placeholder=view==='events'?'搜索标题、正文或来源':'搜索备注、会话或用户';
+  document.querySelectorAll('[data-view]').forEach(item=>item.setAttribute('aria-pressed',item.dataset.view===view));
+  byId('filter').replaceChildren(new Option('全部',''),...Object.entries(filters[view]).map(([key,title])=>new Option(title,key)));
+  byId('create').hidden=view==='events';render();load();
+}
+function openEditor(item){
+  editing=item;const timer=view==='timers', target=item?.target||item||{};
+  byId('heading').textContent=(item?'编辑':'新建')+names[view];byId('error').textContent='';
+  byId('label').value=item?.label||'';byId('platform').value=target.platform||'qq';
+  byId('stream').value=target.stream_id||'';byId('stream').readOnly=!!item&&!timer;
+  byId('group').value=target.group_id||'';byId('user').value=target.user_id||'';byId('user').required=timer;
+  byId('subscriptionFields').hidden=timer;byId('timerFields').hidden=!timer;
+  byId('duration').required=timer&&!item;byId('duration').value='';byId('duration').placeholder=item?'留空保留原到期时间':'例如 4h30m 或 Reset at 18:30';
+  byId('daily').checked=!!item?.repeat_daily;byId('enabled').checked=item?.enabled??true;
+  byId('types').replaceChildren();
+  for(const [key,title] of Object.entries(types)){
+    const label=node('label',title,'check'), input=document.createElement('input');input.type='checkbox';input.value=key;
+    input.checked=(item?.event_types||statusData.default_event_types||Object.keys(types)).includes(key);
+    label.prepend(input);byId('types').append(label);
+  }
+  byId('editor').showModal();
+}
+byId('discover').onclick=async()=>{
+  try{
+    streams=(await request('query','streams',{platform:byId('platform').value,scope:'all',group_id:byId('group').value.trim()})).items;
+    byId('streams').replaceChildren(...streams.map(item=>new Option(item.group_name||item.user_nickname||item.stream_id,item.stream_id)));
+    byId('error').textContent='已读取 '+streams.length+' 个会话，请在会话编号中选择。';
+  }catch(error){byId('error').textContent=error.message}
+};
+byId('stream').onchange=()=>{
+  const match=streams.find(item=>item.stream_id===byId('stream').value);
+  if(match){byId('group').value=match.group_id||'';byId('user').value=match.user_id||''}
+};
+byId('form').onsubmit=async event=>{
+  event.preventDefault(); const timer=view==='timers';
+  const args={stream_id:byId('stream').value.trim(),platform:byId('platform').value.trim(),group_id:byId('group').value.trim(),user_id:byId('user').value.trim(),label:byId('label').value.trim()};
+  if(timer){args.duration=byId('duration').value;args.repeat_daily=byId('daily').checked;if(editing)args.timer_id=editing.timer_id}
+  else{args.enabled=byId('enabled').checked;args.event_types=Array.from(document.querySelectorAll('#types input:checked'),item=>item.value).join(' ');if(!args.event_types){byId('error').textContent='请至少勾选一种事件。';return}}
+  byId('save').disabled=true;
+  try{await request('action',timer?(editing?'edit_timer':'add_timer'):'subscribe',args);byId('editor').close();toast('已保存');await load()}
+  catch(error){byId('error').textContent=error.message||'保存失败'}finally{byId('save').disabled=false}
+};
+byId('delete').onclick=async()=>{
+  byId('delete').disabled=true;
+  try{if(view==='timers')await request('action','cancel_timer',{timer_id:deleting.timer_id});else await request('action','unsubscribe',{stream_id:deleting.stream_id});byId('remove').close();toast('已删除');await load()}
+  catch(error){byId('question').textContent=error.message}finally{byId('delete').disabled=false}
+};
+async function run(name,control){
+  control.disabled=true;const label=control.textContent;control.textContent='处理中…';
+  try{
+    let result=await request('action',name);
+    while(result?.pending){await new Promise(resolve=>setTimeout(resolve,1500));result=(await request('query','status')).jobs[name]}
+    if(!result||result.message)throw Error(result?.message||'任务已停止');
+    if(name==='test_translation'){byId('preview').textContent=result.text;byId('preview').hidden=false}
+    else toast('拉取成功 '+result.successes+'/'+result.endpoints+' 个接口，新增 '+result.new_count+' 条');
+    await load();
+  }catch(error){toast(error.message)}finally{control.disabled=false;control.textContent=label}
+}
+byId('back').onclick=()=>byId('editor').close();byId('keep').onclick=()=>byId('remove').close();
+byId('test').onclick=()=>run('test_translation',byId('test'));byId('pull').onclick=()=>run('refresh',byId('pull'));
+byId('reload').onclick=load;byId('create').onclick=()=>openEditor();byId('search').oninput=render;byId('filter').onchange=render;
+document.querySelectorAll('[data-view]').forEach(item=>item.onclick=()=>switchView(item.dataset.view));
+overview({});switchView('events');
+</script></body></html>

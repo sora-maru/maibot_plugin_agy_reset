@@ -1,14 +1,14 @@
-from __future__ import annotations
-
-from typing import cast
+from pathlib import Path
 
 from maibot_sdk import API, CONFIG_RELOAD_SCOPE_SELF, Command, MaiBotPlugin
 
 if __package__:
+    from .agy_reset_core.commands import execute
     from .agy_reset_core.service import ResetService
     from .agy_reset_core.webui_api import WebUI
     from .config import AgyResetConfig
 else:
+    from agy_reset_core.commands import execute
     from agy_reset_core.service import ResetService
     from agy_reset_core.webui_api import WebUI
     from config import AgyResetConfig
@@ -19,8 +19,10 @@ class AgyResetPlugin(MaiBotPlugin):
     service: ResetService | None = None
 
     async def on_load(self) -> None:
-        self.service = ResetService(self.ctx, cast(AgyResetConfig, self.config))
-        self.ctx.logger.info("额度提醒助手已加载，当前为只读预览。")
+        directory = getattr(getattr(self.ctx, "paths", None), "data_dir", Path(__file__).parent / "data")
+        self.service = ResetService(self.ctx, self.config, Path(directory) / "state.json")
+        self.tasks = self.service.tasks
+        self.service.start()
 
     async def on_unload(self) -> None:
         if self.service is not None:
@@ -29,7 +31,7 @@ class AgyResetPlugin(MaiBotPlugin):
 
     async def on_config_update(self, scope: str, config_data: dict[str, object], version: str) -> None:
         if scope == CONFIG_RELOAD_SCOPE_SELF and self.service is not None:
-            self.service.settings = cast(AgyResetConfig, self.config)
+            await self.service.reload(self.config)
 
     @property
     def web(self) -> WebUI:
@@ -37,72 +39,104 @@ class AgyResetPlugin(MaiBotPlugin):
             raise RuntimeError("插件尚未加载")
         return WebUI(self.service)
 
-    async def _reply(self, stream_id: str, text: str) -> tuple[bool, str, int]:
-        settings = cast(AgyResetConfig, self.config)
-        if not stream_id or not settings.plugin.enabled or not settings.commands.enabled:
+    async def _command(self, name: str, stream_id: str, context: dict) -> tuple[bool, str, int]:
+        if not self.service or not stream_id or not self.config.plugin.enabled or not self.config.commands.enabled:
             return False, "", 0
+        try:
+            text = await execute(self.service, name, stream_id, context)
+        except ValueError as error:
+            text = str(error)
         sent = await self.ctx.send.text(text, stream_id)
         return (True, text, 2) if sent else (False, "", 0)
 
-    @Command("agy", description="查询额度公告状态", aliases=["额度状态"],
-             pattern=r"^\s*(?:/agy|/?额度状态)\s*$")
+    @Command("agy", description="查询额度和历史", aliases=["反重力", "额度重置", "agy状态", "额度状态"],
+             pattern=r"^\s*(?:/agy|/?(?:反重力|额度重置|agy状态|额度状态))(?:\s+(?P<args>[\s\S]+))?\s*$")
     async def handle_agy(self, stream_id: str = "", **kwargs: object) -> tuple[bool, str, int]:
-        return await self._reply(stream_id, "额度监控尚未启动。实际到账请查看 Settings → Usage 或 /usage。")
+        return await self._command("agy", stream_id, kwargs)
 
-    @Command("agy_sub", description="订阅额度通知", aliases=["订阅额度"],
-             pattern=r"^\s*(?:/agy_sub|/?订阅额度)\s*$")
+    @Command("agy_sub", description="订阅通知", aliases=["订阅反重力", "订阅重置", "订阅额度"],
+             pattern=r"^\s*(?:/agy_sub|/?(?:订阅反重力|订阅重置|订阅额度))(?:\s+(?P<args>[\s\S]+))?\s*$")
     async def handle_agy_sub(self, stream_id: str = "", **kwargs: object) -> tuple[bool, str, int]:
-        return await self._reply(stream_id, "订阅额度通知功能尚未开放。")
+        return await self._command("agy_sub", stream_id, kwargs)
 
-    @Command("agy_unsub", description="取消额度订阅", aliases=["取消订阅额度"],
-             pattern=r"^\s*(?:/agy_unsub|/?取消订阅额度)\s*$")
+    @Command("agy_unsub", description="退订通知", aliases=["退订反重力", "取消订阅重置", "取消订阅额度"],
+             pattern=r"^\s*(?:/agy_unsub|/?(?:退订反重力|取消订阅重置|取消订阅额度))(?:\s+(?P<args>[\s\S]+))?\s*$")
     async def handle_agy_unsub(self, stream_id: str = "", **kwargs: object) -> tuple[bool, str, int]:
-        return await self._reply(stream_id, "取消额度订阅功能尚未开放。")
+        return await self._command("agy_unsub", stream_id, kwargs)
 
-    @Command("agy_timer", description="设置个人倒计时", aliases=["额度倒计时"],
-             pattern=r"^\s*(?:/agy_timer|/?额度倒计时)(?:\s+(?P<duration>\S+))?\s*$")
+    @Command("agy_timer", description="个人倒计时", aliases=["反重力倒计时", "额度提醒", "额度倒计时"],
+             pattern=r"^\s*(?:/agy_timer|/?(?:反重力倒计时|额度提醒|额度倒计时))(?:\s+(?P<args>[\s\S]+))?\s*$")
     async def handle_agy_timer(self, stream_id: str = "", **kwargs: object) -> tuple[bool, str, int]:
-        return await self._reply(stream_id, "设置个人倒计时功能尚未开放。用法示例：/额度倒计时 30分钟。")
+        return await self._command("agy_timer", stream_id, kwargs)
 
-    @API("agy_web_status", description="查询监控概况", public=False)
+    @API("agy_web_status", description="监控概况", public=False)
     async def web_status(self) -> dict:
         return self.web.status()
 
-    @API("agy_web_events", description="查询公告", public=False)
+    @API("agy_web_events", description="事件列表", public=False)
     async def web_events(self) -> dict:
-        return self.web.items("events")
+        return self.web.events()
 
-    @API("agy_web_subscriptions", description="查询订阅", public=False)
+    @API("agy_web_subscriptions", description="订阅列表", public=False)
     async def web_subscriptions(self) -> dict:
-        return self.web.items("subscriptions")
+        return self.web.subscriptions()
 
-    @API("agy_web_timers", description="查询提醒", public=False)
+    @API("agy_web_timers", description="倒计时列表", public=False)
     async def web_timers(self) -> dict:
-        return self.web.items("timers")
+        return self.web.timers()
 
-    @API("agy_web_streams", description="查询会话", public=False)
-    async def web_streams(self, scope: str = "all", platform: str = "qq") -> dict:
-        return await self.web.streams(scope, platform)
+    @API("agy_web_streams", description="会话查询", public=False)
+    async def web_streams(self, scope: str = "all", platform: str = "qq", group_id: str = "") -> dict:
+        return await self.web.streams(scope=scope, platform=platform, group_id=group_id)
 
-    @API("agy_web_refresh", description="手动轮询", public=False)
+    @API("agy_web_refresh", description="立即拉取", public=False)
     async def web_refresh(self) -> dict:
-        return self.web.unavailable()
+        return await self.web.refresh()
 
-    @API("agy_web_subscribe", description="订阅通知", public=False)
-    async def web_subscribe(self, stream_id: str) -> dict:
-        return self.web.unavailable()
+    @API("agy_web_test_translation", description="测试翻译", public=False)
+    async def web_test_translation(self) -> dict:
+        return await self.web.test_translation()
 
-    @API("agy_web_unsubscribe", description="取消订阅", public=False)
+    @API("agy_web_subscribe", description="新增或编辑订阅", public=False)
+    async def web_subscribe(
+        self, stream_id: str, platform: str = "qq", group_id: str = "",
+        label: str = "", user_id: str = "", event_types: str = "",
+        enabled: bool = True,
+    ) -> dict:
+        return self.web.subscribe(
+            stream_id=stream_id, platform=platform, group_id=group_id, label=label,
+            user_id=user_id, event_types=event_types, enabled=enabled,
+        )
+
+    @API("agy_web_unsubscribe", description="退订", public=False)
     async def web_unsubscribe(self, stream_id: str) -> dict:
-        return self.web.unavailable()
+        return self.web.unsubscribe(stream_id=stream_id)
 
-    @API("agy_web_add_timer", description="添加倒计时", public=False)
-    async def web_add_timer(self, stream_id: str, user_id: str, duration: str) -> dict:
-        return self.web.unavailable()
+    @API("agy_web_add_timer", description="新增倒计时", public=False)
+    async def web_add_timer(
+        self, stream_id: str, user_id: str, duration: str,
+        platform: str = "qq", group_id: str = "", label: str = "",
+        repeat_daily: bool = False,
+    ) -> dict:
+        return self.web.timer(
+            stream_id=stream_id, user_id=user_id, duration=duration, platform=platform,
+            group_id=group_id, label=label, repeat_daily=repeat_daily,
+        )
 
-    @API("agy_web_cancel_timer", description="取消倒计时", public=False)
+    @API("agy_web_edit_timer", description="编辑倒计时", public=False)
+    async def web_edit_timer(
+        self, timer_id: str, stream_id: str, user_id: str,
+        duration: str = "", platform: str = "qq", group_id: str = "",
+        label: str = "", repeat_daily: bool = False,
+    ) -> dict:
+        return self.web.timer(
+            timer_id=timer_id, stream_id=stream_id, user_id=user_id, duration=duration,
+            platform=platform, group_id=group_id, label=label, repeat_daily=repeat_daily,
+        )
+
+    @API("agy_web_cancel_timer", description="删除倒计时", public=False)
     async def web_cancel_timer(self, timer_id: str) -> dict:
-        return self.web.unavailable()
+        return self.web.cancel_timer(timer_id=timer_id)
 
 
 def create_plugin() -> AgyResetPlugin:

@@ -30,12 +30,17 @@
           "parameters": {
             "scope": {
               "type": "string",
-              "max_length": 12,
-              "required": false
+              "required": false,
+              "max_length": 12
             },
             "platform": {
               "type": "string",
-              "max_length": 32,
+              "required": false,
+              "max_length": 32
+            },
+            "group_id": {
+              "type": "string",
+              "max_length": 64,
               "required": false
             }
           }
@@ -45,13 +50,45 @@
         "refresh": {
           "api": "agy_web_refresh"
         },
+        "test_translation": {
+          "api": "agy_web_test_translation"
+        },
         "subscribe": {
           "api": "agy_web_subscribe",
           "parameters": {
             "stream_id": {
               "type": "string",
-              "max_length": 128,
-              "required": true
+              "required": true,
+              "max_length": 128
+            },
+            "platform": {
+              "type": "string",
+              "required": false,
+              "max_length": 32
+            },
+            "group_id": {
+              "type": "string",
+              "required": false,
+              "max_length": 64
+            },
+            "label": {
+              "type": "string",
+              "required": false,
+              "max_length": 100
+            },
+            "user_id": {
+              "type": "string",
+              "required": false,
+              "max_length": 64
+            },
+            "event_types": {
+              "type": "string",
+              "required": false,
+              "max_length": 100
+            },
+            "enabled": {
+              "type": "boolean",
+              "required": false
             }
           }
         },
@@ -60,8 +97,8 @@
           "parameters": {
             "stream_id": {
               "type": "string",
-              "max_length": 128,
-              "required": true
+              "required": true,
+              "max_length": 128
             }
           }
         },
@@ -70,18 +107,81 @@
           "parameters": {
             "stream_id": {
               "type": "string",
-              "max_length": 128,
-              "required": true
+              "required": true,
+              "max_length": 128
             },
             "user_id": {
               "type": "string",
-              "max_length": 64,
-              "required": true
+              "required": true,
+              "max_length": 64
             },
             "duration": {
               "type": "string",
-              "max_length": 24,
-              "required": true
+              "required": true,
+              "max_length": 200
+            },
+            "platform": {
+              "type": "string",
+              "required": false,
+              "max_length": 32
+            },
+            "group_id": {
+              "type": "string",
+              "required": false,
+              "max_length": 64
+            },
+            "label": {
+              "type": "string",
+              "required": false,
+              "max_length": 100
+            },
+            "repeat_daily": {
+              "type": "boolean",
+              "required": false
+            }
+          }
+        },
+        "edit_timer": {
+          "api": "agy_web_edit_timer",
+          "parameters": {
+            "timer_id": {
+              "type": "string",
+              "required": true,
+              "max_length": 64
+            },
+            "stream_id": {
+              "type": "string",
+              "required": true,
+              "max_length": 128
+            },
+            "user_id": {
+              "type": "string",
+              "required": true,
+              "max_length": 64
+            },
+            "duration": {
+              "type": "string",
+              "required": false,
+              "max_length": 200
+            },
+            "platform": {
+              "type": "string",
+              "required": false,
+              "max_length": 32
+            },
+            "group_id": {
+              "type": "string",
+              "required": false,
+              "max_length": 64
+            },
+            "label": {
+              "type": "string",
+              "required": false,
+              "max_length": 100
+            },
+            "repeat_daily": {
+              "type": "boolean",
+              "required": false
             }
           }
         },
@@ -90,8 +190,8 @@
           "parameters": {
             "timer_id": {
               "type": "string",
-              "max_length": 64,
-              "required": true
+              "required": true,
+              "max_length": 64
             }
           }
         }
