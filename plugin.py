@@ -55,7 +55,7 @@ class AgyResetPlugin(MaiBotPlugin):
                 return True, text, 2
             return False, "", 0
 
-    @Command("agy", description="查询额度和历史", aliases=["反重力", "额度重置", "agy状态", "额度状态"],
+    @Command("agy", description="查询额度和历史，管理员可手动刷新", aliases=["反重力", "额度重置", "agy状态", "额度状态"],
              pattern=r"^\s*(?:/agy|/?(?:反重力|额度重置|agy状态|额度状态))(?:\s+(?P<args>[\s\S]+))?\s*$")
     async def handle_agy(self, stream_id: str = "", **kwargs: object) -> tuple[bool, str, int]:
         return await self._command("agy", stream_id, kwargs)

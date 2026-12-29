@@ -88,7 +88,8 @@ def test_manual_poll_is_drained(plugin, event, monkeypatch, disable):
                 return SourceStatus(endpoint=endpoint, ok=True), [event]
 
         monkeypatch.setattr(service, "fetch", fetch)
-        manual = asyncio.create_task(plugin.handle_agy("room", args="check"))
+        runner.settings.commands.admin_ids = ["admin"]
+        manual = asyncio.create_task(plugin.handle_agy("room", args="check", user_id="admin"))
         await asyncio.wait_for(started.wait(), 2)
         if disable:
             updated = plugin.get_default_config()
@@ -265,11 +266,17 @@ def test_invalid_http_success_does_not_baseline(plugin):
         runner.settings.monitor.antigravityreset_enabled = False
         runner.subscribe(Subscription(stream_id="room"))
         session = Mock()
-        response = Mock(status=200, read=AsyncMock(side_effect=[
+        response = Mock(status=200, headers={}, url=runner.settings.monitor.geminireset_resets_url)
+        payloads = iter([
             b'{"data":[null,{"kind":"reset","text":[]}]}',
             b'{"data":[{"kind":"reset","text":"old"}]}',
             b'{"data":[]}',
-        ]))
+        ])
+
+        async def chunks(size):
+            yield next(payloads)
+
+        response.content.iter_chunked = chunks
 
         def get(url, **kwargs):
             if url.endswith("status.json"):

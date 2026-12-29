@@ -27,7 +27,7 @@ def test_manifest():
     if sdk := os.getenv("MAIBOT_PLUGIN_SDK_PATH"):
         assert Path(maibot_sdk.__file__).resolve().is_relative_to(Path(sdk).resolve())
     data = json.loads((ROOT / "_manifest.json").read_text("utf-8"))
-    assert data["manifest_version"] == 2 and data["version"] == "0.1.0"
+    assert data["manifest_version"] == 2 and data["version"] == "0.1.1"
     assert data["id"] == "github.sora-maru.agy-reset" and data["plugin_type"] == "tool"
     assert data["name"] == "Antigravity 额度重置与状态提醒助手"
     assert data["license"] == "MIT" and data["author"]["name"] == "sora-maru"

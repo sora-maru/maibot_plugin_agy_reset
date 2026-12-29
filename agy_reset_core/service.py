@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from contextlib import contextmanager
 from datetime import datetime
@@ -58,6 +59,8 @@ class ResetService:
         self.state.seen_keys = list(dict.fromkeys([*self.state.seen_keys, *self.state.events]))[-2000:]
         self._trim()
         self._round_lock = asyncio.Lock()
+        self._chat_refresh_lock = asyncio.Lock()
+        self._last_chat_refresh: float | None = None
         self._dedup_lock = asyncio.Lock()
         self._workers: dict[str, asyncio.Task] = {}
         self.tasks: set[asyncio.Task] = set()
@@ -191,6 +194,19 @@ class ResetService:
         finally:
             self._closed = True
             self._closing = False
+
+    async def refresh_from_chat(self, user_id: str) -> dict:
+        async with self._chat_refresh_lock:
+            rules = self.settings.commands
+            if not user_id or user_id not in rules.admin_ids:
+                raise ValueError("无权手动刷新。请在配置中填写管理员名单，或通过 WebUI 刷新。")
+            now = time.monotonic()
+            if self._last_chat_refresh is not None:
+                remaining = rules.refresh_cooldown_seconds - (now - self._last_chat_refresh)
+                if remaining > 0:
+                    raise ValueError(f"手动刷新冷却中，请等待 {math.ceil(remaining)} 秒后重试。")
+            self._last_chat_refresh = now
+        return await self.poll_once()
 
     async def poll_once(self, session: aiohttp.ClientSession | None = None) -> dict:
         with self.operation() as generation:

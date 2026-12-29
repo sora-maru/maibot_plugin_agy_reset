@@ -3,10 +3,12 @@ import json
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pydantic import ValidationError
 
 from agy_reset_core import service
 from agy_reset_core.models import SourceStatus, Subscription
 from agy_reset_core.sources import fetch, parse
+from config import MonitorSettings
 
 
 TWEET = "2137657618319728735"
@@ -46,17 +48,88 @@ def test_monitor_utf8(kind, expected):
     assert event.verification["ok"] and set(meta) == {"monitor", "webhook", "classifier"}
 
 
-def test_http_proxy_and_response(plugin):
+@pytest.mark.parametrize("field", ["geminireset_status_url", "geminireset_resets_url", "antigravityreset_url", "proxy_url"])
+def test_monitor_url_validation(field):
+    invalid = ["file:///tmp/data", "ftp://host", "socks5://localhost:1080", "http://", "https:///path",
+               "http://:80", "https://host:99999", "http://bad..host", " https://host", "https://host ",
+               "http://ho st", "http://host/\npath", "http://host/\x00", "https://host/\x7f", " "]
+    if field != "proxy_url":
+        invalid.append("")
+    for value in invalid:
+        with pytest.raises(ValidationError):
+            MonitorSettings(**{field: value})
+    for value in ["http://localhost:8080", "https://example.com/path?q=1", "http://[::1]:3128"]:
+        assert getattr(MonitorSettings(**{field: value}), field) == value
+    assert MonitorSettings(proxy_url="").proxy_url == ""
+
+
+@pytest.mark.parametrize("field,url", [("proxy_url", "socks5://localhost"), ("antigravityreset_url", "file:///tmp/data")])
+def test_fetch_validates_before_request(field, url):
+    settings = MonitorSettings().model_copy(update={field: url})
     session = Mock()
-    response = Mock(read=AsyncMock(return_value=raw({"events": [{"id": TWEET, "kind": "announced", "text": "🚀"}]})))
+    status, events = asyncio.run(fetch(session, "monitor", settings))
+    assert not status.ok and not events and "HTTP" in status.error
+    session.get.assert_not_called()
+
+
+def http_session(response):
+    session = Mock()
     session.get.return_value = AsyncMock()
     session.get.return_value.__aenter__.return_value = response
+    return session
+
+
+def test_http_proxy_and_response(plugin):
+    async def chunks(size):
+        data = raw({"events": [{"id": TWEET, "kind": "announced", "text": "🚀"}]}).ljust(65536)
+        yield data[:30]
+        yield data[30:]
+
+    response = Mock(url="https://example.com/monitor", headers={"Content-Length": "65536"})
+    response.content.iter_chunked.side_effect = chunks
+    session = http_session(response)
     settings = plugin.config.monitor
+    settings.max_response_bytes = 65536
     settings.proxy_url = "http://localhost:8080"
     status, events = asyncio.run(fetch(session, "monitor", settings))
     assert status.ok and status.last_success_at and status.event_count == 1 and events[0].text == "🚀"
     assert session.get.call_args.kwargs["proxy"] == settings.proxy_url
     assert session.get.call_args.args[0] == settings.antigravityreset_url
+    assert session.get.call_args.kwargs["allow_redirects"] is True
+    assert session.get.call_args.kwargs["max_redirects"] == 3
+    response.content.iter_chunked.assert_called_once_with(65536)
+
+
+@pytest.mark.parametrize("url,headers,reason", [
+    ("file:///tmp/data", {}, "重定向"),
+    ("https://example.com", {"Content-Length": "65537"}, "上限"),
+])
+def test_reject_before_body(url, headers, reason):
+    response = Mock(url=url, headers=headers)
+    status, events = asyncio.run(fetch(http_session(response), "monitor", MonitorSettings(max_response_bytes=65536)))
+    assert not status.ok and not events and reason in status.error
+    response.content.iter_chunked.assert_not_called()
+    response.read.assert_not_called()
+
+
+@pytest.mark.parametrize("headers", [{}, {"Content-Length": "32"}])
+def test_stream_limit_stops_immediately_without_baseline(plugin, headers):
+    async def chunks(size):
+        yield b'{"events":[]}'.ljust(65536)
+        yield b" "
+        pytest.fail("超限后不应读取下一块")
+
+    settings = plugin.config.monitor
+    settings.geminireset_enabled = False
+    settings.max_response_bytes = 65536
+    response = Mock(url=settings.antigravityreset_url, headers=headers)
+    response.content.iter_chunked.side_effect = chunks
+    report = asyncio.run(plugin.service.poll_once(http_session(response)))
+    state = plugin.service.state
+    status = state.sources["monitor"]
+    assert not report["ok"] and not status.ok and "上限" in status.error
+    assert not state.baselined_endpoints and not state.baseline_complete and not status.last_success_at
+    response.read.assert_not_called()
 
 
 def test_baseline_history_failure_recovery_and_order(plugin, monkeypatch):

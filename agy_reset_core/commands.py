@@ -89,15 +89,17 @@ async def execute(service: ResetService, name: str, stream: str, context: dict) 
             return "\n".join(f"【{TYPES[item.kind]}】{display_time(item)} {(item.title or item.text)[:100]} {item.url}"
                              for item in ordered(service.state)[:count]) or "暂无历史公告。"
         if option in ("check", "刷新"):
-            report = await service.poll_once()
+            report = await service.refresh_from_chat(target.user_id)
             return report_text(report)
         return overview(service)
     if name in ("agy_sub", "agy_unsub"):
         rules = service.settings.commands
         if target.chat_type == "group":
-            allowed = target.user_id in rules.admin_ids if rules.admin_ids else rules.allow_group_sub_by_anyone
-            if not allowed:
-                raise ValueError("无权管理群订阅，请联系管理员。")
+            if rules.admin_ids:
+                if not target.user_id or target.user_id not in rules.admin_ids:
+                    raise ValueError("无权管理群订阅，仅管理员名单中的用户可操作。")
+            elif not rules.allow_group_sub_by_anyone:
+                raise ValueError("无权管理群订阅。请在配置中填写管理员名单，或开启「允许群成员管理订阅」。")
         if name == "agy_unsub":
             service.unsubscribe(stream)
             await service.flush()

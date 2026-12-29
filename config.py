@@ -1,4 +1,10 @@
 from maibot_sdk import Field, PluginConfigBase
+from pydantic import ValidationInfo, field_validator
+
+if __package__:
+    from .agy_reset_core.sources import valid_http_url
+else:
+    from agy_reset_core.sources import valid_http_url
 
 
 class PluginSettings(PluginConfigBase):
@@ -55,10 +61,24 @@ class MonitorSettings(PluginConfigBase):
         default=10, ge=1, le=60, description="分别限制每个接口的等待时间。",
         json_schema_extra={"label": "请求超时（秒）"},
     )
+    max_response_bytes: int = Field(
+        default=2 * 1024 * 1024, ge=65536, le=10 * 1024 * 1024,
+        description="限制每次请求的响应体积，声明长度或实际读取量超限时停止读取，不建档。",
+        json_schema_extra={"label": "单次响应体积上限（字节）"},
+    )
     silent_baseline_on_first_run: bool = Field(
         default=True, description="各接口首次成功时仅记录已有事件，不补发历史公告。",
         json_schema_extra={"label": "首次静默建档"},
     )
+
+    @field_validator("geminireset_status_url", "geminireset_resets_url", "antigravityreset_url", "proxy_url")
+    @classmethod
+    def validate_url(cls, value: str, info: ValidationInfo) -> str:
+        if info.field_name == "proxy_url" and value == "":
+            return value
+        if not valid_http_url(value):
+            raise ValueError("请填写含有效主机名的 HTTP 或 HTTPS 地址，不得包含空白或控制字符。")
+        return value
 
 
 class TranslationSettings(PluginConfigBase):
@@ -160,12 +180,16 @@ class CommandSettings(PluginConfigBase):
         json_schema_extra={"label": "启用聊天指令"},
     )
     allow_group_sub_by_anyone: bool = Field(
-        default=True, description="仅管理员名单为空时生效。",
+        default=False, description="默认关闭；仅当管理员名单为空且部署方主动开启时，才允许普通群成员管理群订阅。",
         json_schema_extra={"label": "允许群成员管理订阅"},
     )
     admin_ids: list[str] = Field(
-        default_factory=list, description="填写允许管理群订阅的用户编号，填写后仅名单内成员可变更。",
-        json_schema_extra={"label": "群订阅管理员"},
+        default_factory=list, description="填写允许管理群订阅和在聊天中手动刷新的用户编号。名单为空时禁止聊天手动刷新。",
+        json_schema_extra={"label": "管理员名单"},
+    )
+    refresh_cooldown_seconds: int = Field(
+        default=60, ge=0, le=3600, description="所有管理员和会话共用聊天手动刷新冷却时间，设为零关闭冷却，不影响管理页面。",
+        json_schema_extra={"label": "手动刷新冷却（秒）"},
     )
 
 

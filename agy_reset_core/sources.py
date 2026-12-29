@@ -5,6 +5,7 @@ import re
 import time
 from datetime import datetime, timezone
 from itertools import islice
+from urllib.parse import urlsplit
 
 import aiohttp
 
@@ -14,6 +15,24 @@ from .models import NormalizedEvent, SourceStatus, timestamp
 URL_FIELDS = {"status": "geminireset_status_url", "resets": "geminireset_resets_url", "monitor": "antigravityreset_url"}
 KINDS = {"announced": "reset", "reset": "reset", "confirmed": "reset", "promise": "promise",
          "promised": "promise", "limit": "limit", "limit_change": "limit"}
+
+
+def valid_http_url(value: str) -> bool:
+    if not isinstance(value, str) or re.search(r"[\s\x00-\x1f\x7f-\x9f\\]", value):
+        return False
+    try:
+        parts = urlsplit(value)
+        host = parts.hostname
+        if parts.scheme not in ("http", "https") or not host or parts.port == 0:
+            return False
+        if ":" in host:
+            return True
+        domain = host.encode("idna").decode("ascii").removesuffix(".")
+        return len(domain) <= 253 and all(
+            re.fullmatch(r"(?!-)[a-zA-Z0-9-]{1,63}(?<!-)", label) for label in domain.split(".")
+        )
+    except ValueError:
+        return False
 
 
 def bounded_json(value, *, max_nodes=2000, max_depth=6):
@@ -163,21 +182,44 @@ def parse(endpoint: str, raw: bytes, meta: dict | None = None) -> list[Normalize
     return events
 
 
+class ResponseRejected(ValueError):
+    pass
+
+
 async def fetch(session: aiohttp.ClientSession, endpoint: str, settings) -> tuple[SourceStatus, list[NormalizedEvent]]:
     start = time.monotonic()
     status = SourceStatus(endpoint=endpoint, source_name=source_name(endpoint), ok=False)
     events = []
     try:
-        async with session.get(getattr(settings, URL_FIELDS[endpoint]), proxy=settings.proxy_url.strip() or None,
+        url = getattr(settings, URL_FIELDS[endpoint])
+        proxy = settings.proxy_url
+        if not valid_http_url(url):
+            raise ResponseRejected("监控地址无效，仅支持 HTTP 或 HTTPS。")
+        if proxy != "" and not valid_http_url(proxy):
+            raise ResponseRejected("代理地址无效，仅支持 HTTP 或 HTTPS。")
+        async with session.get(url, proxy=proxy or None, allow_redirects=True, max_redirects=3,
                                timeout=aiohttp.ClientTimeout(total=settings.timeout_seconds)) as response:
+            if not valid_http_url(str(response.url)):
+                raise ResponseRejected("重定向地址无效，仅支持 HTTP 或 HTTPS。")
             response.raise_for_status()
-            events = parse(endpoint, await response.read(), status.meta)
+            limit = settings.max_response_bytes
+            length = response.headers.get("Content-Length")
+            if length is not None and int(length) > limit:
+                raise ResponseRejected(f"响应声明长度超过上限（{limit} 字节）。")
+            body = bytearray()
+            async for chunk in response.content.iter_chunked(65536):
+                if len(body) + len(chunk) > limit:
+                    raise ResponseRejected(f"响应体积超过上限（{limit} 字节）。")
+                body.extend(chunk)
+            events = parse(endpoint, body, status.meta)
         status.event_count = len(events)
         skipped = status.meta.get("skipped_records", 0)
         if not events and skipped:
             status.error = f"全部 {skipped} 条记录解析失败"
         else:
             status.ok = True
+    except ResponseRejected as error:
+        status.error = str(error)
     except Exception as error:
         status.error = type(error).__name__
     status.checked_at = timestamp()

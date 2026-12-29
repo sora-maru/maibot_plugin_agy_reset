@@ -173,7 +173,8 @@ def test_poll_outcomes(plugin, total, success, label):
         report = dict(ok=bool(success), successes=success, endpoints=total, new_count=0)
         plugin.service.poll_once = AsyncMock(return_value=report)
         assert label in report_text(report)
-        assert label in (await plugin.handle_agy("room", args="check"))[1]
+        plugin.config.commands.admin_ids = ["admin"]
+        assert label in (await plugin.handle_agy("room", args="check", user_id="admin"))[1]
         assert label in (await plugin.web_refresh())["summary"]
 
     asyncio.run(check())
