@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 
 TYPES = {"reset": "额度重置", "promise": "官方预告", "limit": "规则变更", "incident": "服务故障"}
@@ -87,7 +87,17 @@ class TimerItem(BaseModel):
     last_error: str = ""
 
 
+class PendingDelivery(BaseModel):
+    key: str = Field(min_length=1, pattern=r"\S")
+    stream_id: str = Field(min_length=1, pattern=r"\S")
+    retries: int = Field(default=0, ge=0, strict=True)
+    next_at: float = Field(default=0, ge=0, allow_inf_nan=False, strict=True)
+
+
 class PluginState(BaseModel):
+    baselined_endpoints: list[str] = Field(default_factory=list)
+    seen_keys: list[str] = Field(default_factory=list)
+    queued_events: dict[str, NormalizedEvent] = Field(default_factory=dict)
     baseline_complete: bool = False
     events: dict[str, NormalizedEvent] = Field(default_factory=dict)
     sources: dict[str, SourceStatus] = Field(default_factory=dict)
@@ -97,4 +107,16 @@ class PluginState(BaseModel):
     service_status: dict[str, Any] = Field(default_factory=dict)
     pending_promises: list[str] = Field(default_factory=list)
     translator_status: dict[str, Any] = Field(default_factory=translation_stats)
-    pending_deliveries: list[dict[str, Any]] = Field(default_factory=list)
+    pending_deliveries: list[PendingDelivery] = Field(default_factory=list)
+
+    @field_validator("pending_deliveries", mode="before")
+    @classmethod
+    def valid_deliveries(cls, entries):
+        valid = {}
+        for entry in entries if isinstance(entries, list) else []:
+            try:
+                item = PendingDelivery.model_validate(entry)
+            except ValidationError:
+                continue
+            valid.setdefault((item.key, item.stream_id), item)
+        return list(valid.values())

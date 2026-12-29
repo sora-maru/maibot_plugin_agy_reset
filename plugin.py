@@ -40,12 +40,15 @@ class AgyResetPlugin(MaiBotPlugin):
         return WebUI(self.service)
 
     async def _command(self, name: str, stream_id: str, context: dict) -> tuple[bool, str, int]:
-        if not self.service or not stream_id or not self.config.plugin.enabled or not self.config.commands.enabled:
+        if not self.service or not self.service.active or not stream_id or not self.config.plugin.enabled or not self.config.commands.enabled:
             return False, "", 0
+        generation = self.service._generation
         try:
             text = await execute(self.service, name, stream_id, context)
         except ValueError as error:
             text = str(error)
+        if not self.service or not self.service.active or self.service._generation != generation:
+            return False, "", 0
         sent = await self.ctx.send.text(text, stream_id)
         return (True, text, 2) if sent else (False, "", 0)
 
@@ -74,20 +77,20 @@ class AgyResetPlugin(MaiBotPlugin):
         return self.web.status()
 
     @API("agy_web_events", description="事件列表", public=False)
-    async def web_events(self) -> dict:
-        return self.web.events()
+    async def web_events(self, offset: int = 0) -> dict:
+        return self.web.events(offset)
 
     @API("agy_web_subscriptions", description="订阅列表", public=False)
-    async def web_subscriptions(self) -> dict:
-        return self.web.subscriptions()
+    async def web_subscriptions(self, offset: int = 0) -> dict:
+        return self.web.subscriptions(offset)
 
     @API("agy_web_timers", description="倒计时列表", public=False)
-    async def web_timers(self) -> dict:
-        return self.web.timers()
+    async def web_timers(self, offset: int = 0) -> dict:
+        return self.web.timers(offset)
 
     @API("agy_web_streams", description="会话查询", public=False)
-    async def web_streams(self, scope: str = "all", platform: str = "qq", group_id: str = "") -> dict:
-        return await self.web.streams(scope=scope, platform=platform, group_id=group_id)
+    async def web_streams(self, scope: str = "all", platform: str = "qq", group_id: str = "", offset: int = 0) -> dict:
+        return await self.web.streams(scope=scope, platform=platform, group_id=group_id, offset=offset)
 
     @API("agy_web_refresh", description="立即拉取", public=False)
     async def web_refresh(self) -> dict:
@@ -103,14 +106,14 @@ class AgyResetPlugin(MaiBotPlugin):
         label: str = "", user_id: str = "", event_types: str = "",
         enabled: bool = True,
     ) -> dict:
-        return self.web.subscribe(
+        return await self.web.subscribe(
             stream_id=stream_id, platform=platform, group_id=group_id, label=label,
             user_id=user_id, event_types=event_types, enabled=enabled,
         )
 
     @API("agy_web_unsubscribe", description="退订", public=False)
     async def web_unsubscribe(self, stream_id: str) -> dict:
-        return self.web.unsubscribe(stream_id=stream_id)
+        return await self.web.unsubscribe(stream_id=stream_id)
 
     @API("agy_web_add_timer", description="新增倒计时", public=False)
     async def web_add_timer(
@@ -118,7 +121,7 @@ class AgyResetPlugin(MaiBotPlugin):
         platform: str = "qq", group_id: str = "", label: str = "",
         repeat_daily: bool = False,
     ) -> dict:
-        return self.web.timer(
+        return await self.web.timer(
             stream_id=stream_id, user_id=user_id, duration=duration, platform=platform,
             group_id=group_id, label=label, repeat_daily=repeat_daily,
         )
@@ -129,14 +132,14 @@ class AgyResetPlugin(MaiBotPlugin):
         duration: str = "", platform: str = "qq", group_id: str = "",
         label: str = "", repeat_daily: bool = False,
     ) -> dict:
-        return self.web.timer(
+        return await self.web.timer(
             timer_id=timer_id, stream_id=stream_id, user_id=user_id, duration=duration,
             platform=platform, group_id=group_id, label=label, repeat_daily=repeat_daily,
         )
 
     @API("agy_web_cancel_timer", description="删除倒计时", public=False)
     async def web_cancel_timer(self, timer_id: str) -> dict:
-        return self.web.cancel_timer(timer_id=timer_id)
+        return await self.web.cancel_timer(timer_id=timer_id)
 
 
 def create_plugin() -> AgyResetPlugin:

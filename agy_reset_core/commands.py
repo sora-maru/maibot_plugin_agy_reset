@@ -42,7 +42,7 @@ def overview(service: ResetService) -> str:
              f"总次数 {stats.get('resets', '—')}；平均 {stats.get('average_gap_days', '—')} 天；"
              f"中位 {stats.get('median_gap_days', '—')} 天；近30天 {stats.get('resets_last_30_days', '—')} 次；"
              f"近90天 {stats.get('resets_last_90_days', '—')} 次"]
-    promises = [state.events[key].text[:160] for key in state.pending_promises if key in state.events]
+    promises = [item.text[:160] for key in state.pending_promises if (item := service._event(key))]
     lines.append("官方预告：" + ("；".join(promises) or "暂无"))
     for key, name in (("status", "geminireset.com 状态"), ("resets", "主站历史"), ("monitor", "antigravityreset.org")):
         status = state.sources.get(key)
@@ -63,6 +63,15 @@ def timer_line(timer) -> str:
     return f"{timer.timer_id} · {at:%Y-%m-%d %H:%M} 北京时间 {timer.label} {'每日' if timer.repeat_daily else ''}".strip()
 
 
+def report_text(report: dict) -> str:
+    total, success = report["endpoints"], report["successes"]
+    if not total:
+        return "无启用监控源，请检查配置。"
+    outcome = "全部失败" if not report["ok"] else "全部成功" if success == total else "部分成功"
+    note = f"其中 {report['silent_count']} 个接口静默建档。" if report.get("silent_count") else ""
+    return f"拉取{outcome}（{success}/{total}），新增 {report['new_count']} 条。{note}"
+
+
 async def execute(service: ResetService, name: str, stream: str, context: dict) -> str:
     target = target_from(stream, context)
     groups = context.get("matched_groups") or {}
@@ -77,8 +86,7 @@ async def execute(service: ResetService, name: str, stream: str, context: dict) 
                              for item in ordered(service.state)[:count]) or "暂无历史公告。"
         if option in ("check", "刷新"):
             report = await service.poll_once()
-            return (f"拉取成功 {report['successes']}/{report['endpoints']} 个接口，新增 {report['new_count']} 条。"
-                    + ("首次静默建档。" if report['silent'] and report['ok'] else ""))
+            return report_text(report)
         return overview(service)
     if name in ("agy_sub", "agy_unsub"):
         rules = service.settings.commands
@@ -88,9 +96,11 @@ async def execute(service: ResetService, name: str, stream: str, context: dict) 
                 raise ValueError("无权管理群订阅，请联系管理员。")
         if name == "agy_unsub":
             service.unsubscribe(stream)
+            await service.flush()
             return "已退订当前会话。"
         target.event_types = event_types(args, service.settings.notification.default_event_types)
         service.subscribe(target)
+        await service.flush()
         return "已订阅：" + "、".join(TYPES[kind] for kind in target.event_types)
     if not target.user_id:
         raise ValueError("无法识别当前用户。")
@@ -101,5 +111,8 @@ async def execute(service: ResetService, name: str, stream: str, context: dict) 
         if len(parts) != 2:
             raise ValueError("用法：/额度提醒 取消 编号")
         service.cancel_timer(parts[1], target)
+        await service.flush()
         return "已取消倒计时。"
-    return "已创建倒计时：" + timer_line(service.set_timer(target, args))
+    timer = service.set_timer(target, args)
+    await service.flush()
+    return "已创建倒计时：" + timer_line(timer)

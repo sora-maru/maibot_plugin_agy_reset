@@ -109,13 +109,25 @@ function render(){
   }
   if(!list.childElementCount) list.append(node('div',query||filter?'没有匹配的记录':'暂无'+names[view],'empty'));
 }
+async function records(name,args={},token=null){
+  const items=[];
+  let offset=0;
+  do {
+    const result=await request('query',name,{...args,offset});
+    if(token!==null && generation!==token)return [];
+    items.push(...result.items);
+    if(!result.next_offset || result.next_offset<=offset)break;
+    offset=result.next_offset;
+  }while(true);
+  return items;
+}
 async function load(){
   const token=++generation, selected=view;
   try{
     const data=await request('query','status'); if(token!==generation)return;
     overview(data);
-    const result=await request('query',selected); if(token!==generation)return;
-    rows=result.items;render();
+    const result=await records(selected,{},token); if(token!==generation)return;
+    rows=result;render();
   }catch(error){if(token===generation)byId('health').textContent=error.message||'刷新失败，请重试。'}
 }
 function switchView(selected){
@@ -143,7 +155,7 @@ function openEditor(item){
 }
 byId('discover').onclick=async()=>{
   try{
-    streams=(await request('query','streams',{platform:byId('platform').value,scope:'all',group_id:byId('group').value.trim()})).items;
+    streams=await records('streams',{platform:byId('platform').value,scope:'all',group_id:byId('group').value.trim()});
     byId('streams').replaceChildren(...streams.map(item=>new Option(item.group_name||item.user_nickname||item.stream_id,item.stream_id)));
     byId('error').textContent='已读取 '+streams.length+' 个会话，请在会话编号中选择。';
   }catch(error){byId('error').textContent=error.message}
@@ -170,10 +182,15 @@ async function run(name,control){
   control.disabled=true;const label=control.textContent;control.textContent='处理中…';
   try{
     let result=await request('action',name);
-    while(result?.pending){await new Promise(resolve=>setTimeout(resolve,1500));result=(await request('query','status')).jobs[name]}
+    const jobId=result.job_id, deadline=Date.now()+160000;
+    while(result?.pending){
+      if(Date.now()>deadline)throw Error('等待后台任务超时，请刷新状态。');
+      await new Promise(resolve=>setTimeout(resolve,1500));
+      result=(await request('query','status')).jobs[jobId];
+    }
     if(!result||result.message)throw Error(result?.message||'任务已停止');
     if(name==='test_translation'){byId('preview').textContent=result.text;byId('preview').hidden=false}
-    else toast('拉取成功 '+result.successes+'/'+result.endpoints+' 个接口，新增 '+result.new_count+' 条');
+    else toast(result.summary||'未取得拉取结果');
     await load();
   }catch(error){toast(error.message)}finally{control.disabled=false;control.textContent=label}
 }

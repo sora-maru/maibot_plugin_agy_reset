@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from maibot_sdk import PluginContext
 
 from .models import TYPES, NormalizedEvent, TranslationResult, timestamp, translation_stats
-from .sources import event_time
+from .sources import parse_time
 
 
 FALLBACK = "⚠️ AI 翻译暂不可用（连续 2 次请求失败），已直发原文。具体到账请以客户端 Settings → Usage / /usage 实际显示为准。"
@@ -14,14 +14,22 @@ BEIJING = timezone(timedelta(hours=8))
 
 
 def display_time(event: NormalizedEvent) -> str:
-    seconds = event_time(event)
-    if not seconds:
+    try:
+        utc = parse_time(event.at).astimezone(timezone.utc)
+        return f"{utc.astimezone(BEIJING):%Y-%m-%d %H:%M} 北京时间（UTC+8） / {utc:%Y-%m-%d %H:%M} UTC"
+    except Exception:
         return event.at or "未说明"
-    utc = datetime.fromtimestamp(seconds, timezone.utc)
-    return f"{utc.astimezone(BEIJING):%Y-%m-%d %H:%M} 北京时间（UTC+8） / {utc:%Y-%m-%d %H:%M} UTC"
 
 
 def format_notice(event: NormalizedEvent, result: TranslationResult, include_original: bool) -> str:
+    try:
+        return _notice(event, result, include_original)
+    except Exception:
+        hint = FALLBACK if result.degraded else USAGE
+        return f"【Antigravity 公告】\n{event.text}\n{event.at}\n{event.url}\n{hint}"
+
+
+def _notice(event: NormalizedEvent, result: TranslationResult, include_original: bool) -> str:
     lines = [f"【Antigravity · {TYPES[event.kind]}】", result.text]
     if result.attempts and not result.degraded and include_original:
         lines.append("原帖摘录：" + event.text[:360])
@@ -39,6 +47,7 @@ class Translator:
     def __init__(self, ctx: PluginContext, status: dict | None = None):
         self.ctx = ctx
         self.status = status if status is not None else translation_stats()
+        self.results: dict[str, TranslationResult] = {}
         self.tasks: dict[str, asyncio.Task[TranslationResult]] = {}
 
     async def translate(self, event: NormalizedEvent, settings) -> TranslationResult:
@@ -46,9 +55,27 @@ class Translator:
             return TranslationResult(text=event.text, generated_at=timestamp())
         if event.translation and event.translation.attempts:
             return event.translation
-        if event.dedup_key not in self.tasks:
-            self.tasks[event.dedup_key] = asyncio.create_task(self._generate(event, settings))
-        return await asyncio.shield(self.tasks[event.dedup_key])
+        key = event.dedup_key
+        if key in self.results:
+            return self.results[key]
+        task = self.tasks.get(key)
+        if task is None or task.cancelled() or (task.done() and task.exception() is not None):
+            task = asyncio.create_task(self._generate(event, settings))
+            self.tasks[key] = task
+
+            def release(finished):
+                if self.tasks.get(key) is finished:
+                    self.tasks.pop(key, None)
+                if not finished.cancelled() and finished.exception() is None:
+                    event.translation = finished.result()
+                    self.results[key] = event.translation
+                    if len(self.results) > 100:
+                        self.results.pop(next(iter(self.results)))
+
+            task.add_done_callback(release)
+        result = await asyncio.shield(task)
+        event.translation = result
+        return result
 
     async def _generate(self, event: NormalizedEvent, settings) -> TranslationResult:
         prompt = (
@@ -83,3 +110,4 @@ class Translator:
             task.cancel()
         await asyncio.gather(*self.tasks.values(), return_exceptions=True)
         self.tasks.clear()
+        self.results.clear()

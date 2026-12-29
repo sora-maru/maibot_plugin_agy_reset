@@ -96,11 +96,11 @@ def test_slow_storage_does_not_delay_fallback(plugin, event, monkeypatch):
         loop = asyncio.get_running_loop()
         save = runner.store.save
 
-        def slow_write(snapshot):
+        def slow_write(snapshot, seq):
             loop.call_soon_threadsafe(started.set)
             if not blocked.wait(timeout=4):
                 raise TimeoutError("storage stalled")
-            save(snapshot)
+            save(snapshot, seq)
 
         monkeypatch.setattr(runner.store, "save", slow_write)
         plugin.ctx.llm.generate.side_effect = RuntimeError

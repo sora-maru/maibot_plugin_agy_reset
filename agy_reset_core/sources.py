@@ -14,11 +14,15 @@ KINDS = {"announced": "reset", "reset": "reset", "confirmed": "reset", "promise"
          "promised": "promise", "limit": "limit", "limit_change": "limit"}
 
 
+def parse_time(value: str) -> datetime:
+    when = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return when if when.tzinfo else when.replace(tzinfo=timezone.utc)
+
+
 def event_time(event: NormalizedEvent) -> float:
     try:
-        when = datetime.fromisoformat(event.at.replace("Z", "+00:00"))
-        return (when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp()
-    except (ValueError, OverflowError, OSError):
+        return (parse_time(event.at) - datetime(1970, 1, 1, tzinfo=timezone.utc)).total_seconds()
+    except (ValueError, TypeError, AttributeError, OverflowError, OSError):
         return 0
 
 
@@ -33,13 +37,27 @@ def source_name(endpoint: str) -> str:
 
 
 def normalize(item: dict, endpoint: str, kind: str = "") -> NormalizedEvent:
+    if not isinstance(item, dict):
+        raise ValueError("事件记录格式错误")
     source = item.get("source")
-    source = source if isinstance(source, dict) else {}
+    if source is not None and not isinstance(source, dict):
+        raise ValueError("原帖格式错误")
+    source = source or {}
+    for record in (item, source):
+        for field in ("text", "summary", "description", "title", "name", "url", "at", "posted_at", "started_at"):
+            if record.get(field) is not None and not isinstance(record[field], str):
+                raise ValueError("事件字段格式错误")
+        if record.get("id") is not None and type(record["id"]) not in (str, int):
+            raise ValueError("事件编号格式错误")
+    for field in ("models", "plans"):
+        value = item.get(field)
+        if value is not None and not (isinstance(value, str) or isinstance(value, list) and all(isinstance(label, str) for label in value)):
+            raise ValueError("事件范围格式错误")
     kind = kind or KINDS[item["kind"]]
     at = str(source.get("posted_at") or item.get("posted_at") or item.get("at") or item.get("started_at") or "")
     title = str(item.get("title") or item.get("name") or "")
     text = str(source.get("text") or item.get("text") or item.get("summary") or item.get("description")
-               or title or item.get("id") or "").strip()
+               or title or "").strip()
     url = str(source.get("url") or item.get("url") or "")
     tweet = ""
     if kind != "incident":
@@ -79,27 +97,36 @@ def parse(endpoint: str, raw: bytes, meta: dict | None = None) -> list[Normalize
         if isinstance(payload.get(name), dict):
             meta[name] = payload[name]
     events = []
+    skipped = 0
+
+    def append(item, kind=""):
+        nonlocal skipped
+        try:
+            if isinstance(item, str) and kind in ("promise", "incident"):
+                item = {"text": item}
+            events.append(normalize(item, endpoint, kind))
+        except (ValueError, TypeError, KeyError, AttributeError):
+            skipped += 1
+
     if endpoint == "status":
         latest = payload["last_reset"]
-        if latest:
-            events.append(normalize(latest, endpoint, "reset"))
+        if latest is not None:
+            append(latest, "reset")
         promises = payload.get("pending_promises") or []
-        for item in promises:
-            events.append(normalize({"text": item} if isinstance(item, str) else item, endpoint, "promise"))
+        for item in promises if isinstance(promises, list) else [promises]:
+            append(item, "promise")
         meta["pending_promises"] = [event.dedup_key for event in events if event.kind == "promise"]
         incidents = meta.get("service_status", {}).get("active_incidents") or []
-        if isinstance(incidents, (dict, str)):
-            incidents = [incidents]
-        if isinstance(incidents, list):
-            for item in incidents:
-                events.append(normalize({"text": item} if isinstance(item, str) else item, endpoint, "incident"))
+        for item in incidents if isinstance(incidents, list) else [incidents]:
+            append(item, "incident")
     else:
         records = payload[{"resets": "data", "monitor": "events"}[endpoint]]
         if not isinstance(records, list):
             raise ValueError("事件列表格式错误")
         for item in records:
-            if isinstance(item, dict) and item.get("kind") in KINDS:
-                events.append(normalize(item, endpoint))
+            append(item)
+    if skipped:
+        meta["skipped_records"] = skipped
     return events
 
 

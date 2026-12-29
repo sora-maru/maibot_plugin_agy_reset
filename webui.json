@@ -17,13 +17,34 @@
           "api": "agy_web_status"
         },
         "events": {
-          "api": "agy_web_events"
+          "api": "agy_web_events",
+          "parameters": {
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "required": false
+            }
+          }
         },
         "subscriptions": {
-          "api": "agy_web_subscriptions"
+          "api": "agy_web_subscriptions",
+          "parameters": {
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "required": false
+            }
+          }
         },
         "timers": {
-          "api": "agy_web_timers"
+          "api": "agy_web_timers",
+          "parameters": {
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
+              "required": false
+            }
+          }
         },
         "streams": {
           "api": "agy_web_streams",
@@ -41,6 +62,11 @@
             "group_id": {
               "type": "string",
               "max_length": 64,
+              "required": false
+            },
+            "offset": {
+              "type": "integer",
+              "minimum": 0,
               "required": false
             }
           }

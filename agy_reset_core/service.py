@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
@@ -10,7 +11,7 @@ from uuid import uuid4
 import aiohttp
 from maibot_sdk import PluginContext
 
-from .models import TYPES, NormalizedEvent, PluginState, SourceStatus, Subscription, TimerItem, timestamp
+from .models import TYPES, NormalizedEvent, PendingDelivery, PluginState, SourceStatus, Subscription, TimerItem, timestamp
 from .sources import event_time, fetch, source_name
 from .storage import StateStore
 from .timer_parser import parse_timer
@@ -48,6 +49,14 @@ class ResetService:
             if timer.status == "sending":
                 timer.status = "pending"
         self.translator = Translator(ctx, self.state.translator_status)
+        self._generation = 0
+        self._closing = False
+        self._closed = False
+        self._lifecycle = asyncio.Lock()
+        self._inflight: set[asyncio.Task] = set()
+        self._seq = 0
+        self.state.seen_keys = list(dict.fromkeys([*self.state.seen_keys, *self.state.events]))[-2000:]
+        self._trim()
         self._round_lock = asyncio.Lock()
         self._dedup_lock = asyncio.Lock()
         self._workers: dict[str, asyncio.Task] = {}
@@ -63,7 +72,8 @@ class ResetService:
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            self.store.save(self.state)
+            self._seq += 1
+            self.store.save(self.state, self._seq)
             return
         self._dirty = True
         if self._writer is None or self._writer.done():
@@ -73,14 +83,41 @@ class ResetService:
     async def _write_snapshots(self) -> None:
         while self._dirty:
             self._dirty = False
-            snapshot = self.state.model_copy(deep=True)
-            await asyncio.to_thread(self.store.save, snapshot)
+            self._seq += 1
+            try:
+                snapshot = self.state.model_copy(deep=True)
+                await asyncio.to_thread(self.store.save, snapshot, self._seq)
+            except (Exception, asyncio.CancelledError):
+                self._dirty = True
+                raise
 
     async def flush(self) -> None:
+        if self._dirty and (not self._writer or self._writer.done()):
+            self.save()
         if self._writer:
             await asyncio.shield(self._writer)
 
+    @property
+    def active(self) -> bool:
+        return not self._closing and not self._closed and self.settings.plugin.enabled
+
+    @contextmanager
+    def operation(self):
+        if not self.active:
+            raise ValueError("插件已关闭")
+        task = asyncio.current_task()
+        nested = task in self._inflight
+        self._inflight.add(task)
+        try:
+            yield self._generation
+        finally:
+            if not nested:
+                self._inflight.discard(task)
+
     def spawn(self, coroutine) -> asyncio.Task:
+        if not self.active:
+            coroutine.close()
+            raise ValueError("插件已关闭")
         task = asyncio.create_task(coroutine)
         self.tasks.add(task)
         task.add_done_callback(self._finished)
@@ -92,54 +129,82 @@ class ResetService:
             logger.error("额度提醒后台任务异常", exc_info=task.exception())
 
     def start(self) -> None:
-        if self.settings.plugin.enabled and self.session is None:
+        if self.settings.plugin.enabled and not self._closing and self.session is None:
+            self._closed = False
             self.session = aiohttp.ClientSession()
             self.spawn(self._loop(True))
             self.spawn(self._loop(False))
 
     async def _loop(self, monitor: bool) -> None:
-        while True:
+        generation = self._generation
+        while self.active and generation == self._generation:
             try:
                 if monitor:
                     await self.poll_once()
                 else:
-                    self.kick_deliveries()
+                    try:
+                        self.kick_deliveries()
+                    except Exception:
+                        logger.exception("公告队列调度失败")
                     await self.check_timers()
             except Exception:
                 logger.exception("监控或提醒检查失败")
+            if not self.active:
+                return
             await asyncio.sleep(self.settings.monitor.interval_seconds if monitor else self.settings.timer.check_interval_seconds)
 
     async def reload(self, settings) -> None:
-        await self.close()
-        self.settings = settings
-        self.start()
+        async with self._lifecycle:
+            await self._stop()
+            self.settings = settings
+            self.start()
 
     async def close(self) -> None:
-        for task in tuple(self.tasks):
-            task.cancel()
-        await asyncio.gather(*self.tasks, return_exceptions=True)
-        for item in self.state.timers.values():
-            if item.status == "sending":
-                item.status = "pending"
-        self.tasks.clear()
-        self.web_jobs.clear()
-        self._workers.clear()
-        await self.translator.close()
-        if self.session is not None:
-            await self.session.close()
-            self.session = None
-        self.save()
-        await self.flush()
+        async with self._lifecycle:
+            await self._stop()
+
+    async def _stop(self) -> None:
+        self._closing = True
+        self._generation += 1
+        try:
+            while pending := (self.tasks | self._inflight) - {asyncio.current_task()}:
+                for task in pending:
+                    if not task.done() and not task.cancelling():
+                        task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                self.tasks.difference_update(pending)
+                self._inflight.difference_update(pending)
+            self.web_jobs.clear()
+            self._workers.clear()
+            await self.translator.close()
+            if self.session is not None:
+                await self.session.close()
+                self.session = None
+            for item in self.state.timers.values():
+                if item.status == "sending":
+                    item.status = "pending"
+            if self._writer and not self._writer.done():
+                self._writer.cancel()
+                await asyncio.gather(self._writer, return_exceptions=True)
+            self.save()
+            await self.flush()
+        finally:
+            self._closed = True
+            self._closing = False
 
     async def poll_once(self, session: aiohttp.ClientSession | None = None) -> dict:
+        with self.operation() as generation:
+            return await self._poll(session, generation)
+
+    async def _poll(self, session, generation: int) -> dict:
         async with self._round_lock:
-            if not self.settings.plugin.enabled:
-                raise ValueError("插件已关闭")
+            if not self.active or generation != self._generation:
+                raise asyncio.CancelledError
             monitor = self.settings.monitor
             endpoints = ["status", "resets"] if monitor.geminireset_enabled else []
             if monitor.antigravityreset_enabled:
                 endpoints.append("monitor")
-            silent = monitor.silent_baseline_on_first_run and not self.state.baseline_complete
+            silent_count = 0
 
             async def request(endpoint):
                 try:
@@ -153,6 +218,8 @@ class ResetService:
             try:
                 for completed in asyncio.as_completed(requests):
                     status, events = await completed
+                    if not self.active or generation != self._generation:
+                        raise asyncio.CancelledError
                     previous = self.state.sources.get(status.endpoint)
                     if not status.ok and previous:
                         status.last_success_at = previous.last_success_at
@@ -160,14 +227,20 @@ class ResetService:
                     if not status.ok:
                         continue
                     successes += 1
+                    first = status.endpoint not in self.state.baselined_endpoints
+                    silent = first and monitor.silent_baseline_on_first_run
+                    silent_count += int(silent)
                     if status.endpoint == "status":
                         self.state.stats = status.meta.get("stats", self.state.stats)
                         self.state.service_status = status.meta.get("service_status", self.state.service_status)
                         self.state.pending_promises = status.meta.get("pending_promises", [])
                     for event in sorted(events, key=event_time):
                         new_count += await self.accept(event, silent)
+                    if first:
+                        self.state.baselined_endpoints.append(status.endpoint)
                 if successes:
                     self.state.baseline_complete = True
+                    self._trim()
                 self.save()
                 await self.flush()
             finally:
@@ -175,24 +248,54 @@ class ResetService:
                     task.cancel()
                 await asyncio.gather(*requests, return_exceptions=True)
             return {"ok": successes > 0, "successes": successes, "endpoints": len(endpoints),
-                    "new_count": new_count, "silent": silent}
+                    "new_count": new_count, "silent": bool(successes and silent_count == successes), "silent_count": silent_count}
 
     async def accept(self, event: NormalizedEvent, silent: bool = False) -> bool:
-        async with self._dedup_lock:
-            existing = self.state.events.get(event.dedup_key)
-            if existing:
-                existing.enrich(event)
-                return False
-            event.seen_at = event.seen_at or timestamp()
-            self.state.events[event.dedup_key] = event
-            if not silent and self.settings.notification.enabled:
-                for target in self.state.subscriptions.values():
-                    if target.enabled and event.kind in target.event_types:
-                        self.state.pending_deliveries.append(dict(key=event.dedup_key, stream_id=target.stream_id,
-                                                                  retries=0, next_at=0))
-                self.save()
-                self.kick_deliveries()
-            return True
+        if not self.active:
+            return False
+        with self.operation() as generation:
+            async with self._dedup_lock:
+                if not self.active or generation != self._generation:
+                    return False
+                key = event.dedup_key
+                existing = self._event(key)
+                if existing:
+                    existing.enrich(event)
+                    return False
+                if key in self.state.seen_keys:
+                    return False
+                event.seen_at = event.seen_at or timestamp()
+                self.state.events[key] = event
+                self.state.seen_keys.append(key)
+                del self.state.seen_keys[:-2000]
+                if not silent and self.settings.notification.enabled:
+                    for target in self.state.subscriptions.values():
+                        if target.enabled and event.kind in target.event_types:
+                            self.state.pending_deliveries.append(PendingDelivery(key=key, stream_id=target.stream_id))
+                    self.kick_deliveries()
+                self._trim()
+                if not silent:
+                    self.save()
+                return True
+
+    def _event(self, key: str) -> NormalizedEvent | None:
+        return self.state.events.get(key) or self.state.queued_events.get(key)
+
+    def _trim(self) -> None:
+        state = self.state
+        reserved = {entry.key for entry in state.pending_deliveries} | set(state.pending_promises)
+        for key in list(state.queued_events):
+            if key not in reserved:
+                del state.queued_events[key]
+        if len(state.events) > 100:
+            ordered = sorted(state.events.values(), key=lambda item: (event_time(item), item.seen_at))
+            for item in ordered[:-100]:
+                if item.dedup_key in reserved:
+                    state.queued_events[item.dedup_key] = item
+                del state.events[item.dedup_key]
+        terminal = [item for item in state.timers.values() if item.status not in ("pending", "sending")]
+        for item in sorted(terminal, key=lambda item: item.due_at)[:-100]:
+            del state.timers[item.timer_id]
 
     def quiet(self, hour: int | None = None) -> bool:
         settings = self.settings.notification
@@ -201,63 +304,67 @@ class ResetService:
         return start <= hour < end if start <= end else hour >= start or hour < end
 
     def kick_deliveries(self) -> None:
-        if not self.settings.plugin.enabled or not self.settings.notification.enabled or self.quiet():
+        if not self.active or not self.settings.notification.enabled or self.quiet():
             return
         for entry in self.state.pending_deliveries:
-            stream = entry["stream_id"]
+            stream = entry.stream_id
             worker = self._workers.get(stream)
-            if entry["next_at"] <= time.time() and (not worker or worker.done()):
+            if entry.next_at <= time.time() and (not worker or worker.done()):
                 self._workers[stream] = self.spawn(self._drain(stream))
 
+    def eligible(self, entry: PendingDelivery) -> bool:
+        target = self.state.subscriptions.get(entry.stream_id)
+        event = self._event(entry.key)
+        return bool(target and target.enabled and event and event.kind in target.event_types)
+
     async def _drain(self, stream: str) -> None:
+        generation = self._generation
+        queue = self.state.pending_deliveries
         try:
-            while not self.quiet() and any(entry["stream_id"] == stream and entry["next_at"] <= time.time()
-                                           for entry in self.state.pending_deliveries):
-                await self._deliver(stream)
+            while self.active and generation == self._generation and not self.quiet():
+                entry = next((item for item in queue if item.stream_id == stream and item.next_at <= time.time()), None)
+                if entry is None:
+                    return
+                try:
+                    sent = await self._deliver(entry)
+                except Exception:
+                    logger.exception("公告处理异常：%s", entry.key)
+                    sent = False
+                if sent is None or not self.active or generation != self._generation:
+                    return
+                if entry not in queue:
+                    continue
+                policy = self.settings.notification
+                if sent or entry.retries >= policy.max_delivery_retries:
+                    queue.remove(entry)
+                    if not sent:
+                        logger.warning("公告投递重试已耗尽：%s", entry.key)
+                    self._trim()
+                else:
+                    entry.retries += 1
+                    entry.next_at = time.time() + policy.retry_backoff_seconds * entry.retries
+                self.save()
         finally:
             self._workers.pop(stream, None)
 
-    def eligible(self, entry: dict) -> bool:
-        target = self.state.subscriptions.get(entry["stream_id"])
-        event = self.state.events.get(entry["key"])
-        return bool(target and target.enabled and event and event.kind in target.event_types)
-
-    async def _deliver(self, stream: str) -> None:
-        queue = self.state.pending_deliveries
-        for entry in list(queue):
-            if entry["stream_id"] != stream or entry["next_at"] > time.time() or entry not in queue:
-                continue
-            if self.quiet():
-                return
-            if not self.eligible(entry):
-                queue.remove(entry)
-                self.save()
-                continue
-            event = self.state.events[entry["key"]]
-            settings = self.settings.ai_translation
-            if not event.translation:
-                event.translation = await self.translator.translate(event, settings)
-                self.translator.tasks.pop(event.dedup_key, None)
-                self.save()
-            if entry not in queue or not self.eligible(entry):
-                continue
-            if self.quiet():
-                return
-            message = format_notice(event, event.translation, settings.include_original_text)
-            sent = await self.send(message, stream)
-            if entry not in queue:
-                continue
-            policy = self.settings.notification
-            if sent or entry["retries"] >= policy.max_delivery_retries:
-                queue.remove(entry)
-                if not sent:
-                    logger.warning("公告投递重试已耗尽：%s", event.dedup_key)
-            else:
-                entry["retries"] += 1
-                entry["next_at"] = time.time() + policy.retry_backoff_seconds * entry["retries"]
+    async def _deliver(self, entry: PendingDelivery) -> bool | None:
+        if not self.eligible(entry):
+            return True
+        event = self._event(entry.key)
+        settings = self.settings.ai_translation
+        if not event.translation:
+            event.translation = await self.translator.translate(event, settings)
             self.save()
+        if not self.active or self.quiet():
+            return None
+        if entry not in self.state.pending_deliveries or not self.eligible(entry):
+            return True
+        message = format_notice(event, event.translation, settings.include_original_text)
+        return await self.send(message, entry.stream_id)
 
     async def send(self, message: str, stream: str) -> bool:
+        if not self.active:
+            return False
         try:
             return bool(await self.ctx.send.text(message, stream))
         except Exception:
@@ -275,6 +382,7 @@ class ResetService:
     def _prune(self) -> None:
         queue = self.state.pending_deliveries
         queue[:] = [entry for entry in queue if self.eligible(entry)]
+        self._trim()
         self.save()
 
     def timers_for(self, target: Subscription) -> list[TimerItem]:
@@ -313,10 +421,11 @@ class ResetService:
             item.status = "cancelled"
         else:
             del self.state.timers[timer_id]
+        self._trim()
         self.save()
 
     async def check_timers(self, now: int | None = None) -> None:
-        if not self.settings.timer.enabled:
+        if not self.active or not self.settings.timer.enabled:
             return
         now = int(time.time()) if now is None else now
         due = [item for item in self.state.timers.values() if item.status == "pending" and item.due_at <= now]
@@ -344,6 +453,7 @@ class ResetService:
         finally:
             if item.status == "sending":
                 item.status = "pending"
+            self._trim()
             self.save()
 
     async def remind(self, timer: TimerItem) -> bool:

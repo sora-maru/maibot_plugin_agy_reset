@@ -56,7 +56,7 @@ class MonitorSettings(PluginConfigBase):
         json_schema_extra={"label": "请求超时（秒）"},
     )
     silent_baseline_on_first_run: bool = Field(
-        default=True, description="首次成功时仅记录已有事件，不补发历史公告。",
+        default=True, description="各接口首次成功时仅记录已有事件，不补发历史公告。",
         json_schema_extra={"label": "首次静默建档"},
     )
 

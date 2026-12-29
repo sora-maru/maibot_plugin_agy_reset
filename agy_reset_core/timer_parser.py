@@ -1,11 +1,14 @@
 import re
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from .translator import BEIJING
 
 
 DURATION = re.compile(r"([0-9]{1,5})\s*(天半|天|小时|分鐘|分钟|分|days?|hours?|hrs?|minutes?|mins?|[dhm])(?![a-z])", re.I)
-CLOCK = re.compile(r"(?<![0-9])(?:(\d{4}-\d{1,2}-\d{1,2})\s+)?(\d{1,2})[:：](\d{2})(?!\d)\s*(am|pm)?", re.I)
+CLOCK = re.compile(
+    r"(?<![0-9])(?:(\d{4}-\d{1,2}-\d{1,2})[T\s]+)?(\d{1,2})[:：](\d{2})(?::(\d{2})(?:[.]\d+)?)?(?!\d)"
+    r"(?:\s*(am|pm)\b)?(?:\s*(Z|UTC|[+-]\d{2}:?\d{2})(?![a-z0-9]))?", re.I,
+)
 PREFIX = re.compile(r"(?:quota\s+)?resets?\s+(?:at|in)\s*|(?:下次)?重置时间[：:]?\s*|将于\s*", re.I)
 
 
@@ -14,31 +17,47 @@ def parse_timer(value: str, now: int | None = None) -> tuple[int, str]:
     if not value or len(value) > 200:
         raise ValueError("请填写不超过二百字的时间或限额文本。")
     current = datetime.now(BEIJING) if now is None else datetime.fromtimestamp(now, BEIJING)
-    clock = CLOCK.search(value)
-    if clock:
-        date, hour_text, minute, period = clock.groups()
+    clocks = list(CLOCK.finditer(value))
+    matches = list(DURATION.finditer(value))
+    if len(clocks) > 1 or (clocks and matches):
+        raise ValueError("时间表达式冲突，请只填写一个时长或时刻。")
+    if clocks:
+        clock = clocks[0]
+        date, hour_text, minute, second, period, zone = clock.groups()
+        suffix = value[clock.end():].strip()
+        if re.match(r"(?:[A-Za-z]{1,8}\b|[A-Za-z_]+/|[+-]\d|:)", suffix) and not re.match(r"resets?\b", suffix, re.I):
+            raise ValueError("无法识别时区，请使用北京时间、UTC、Z 或数字时差。")
+        tz = BEIJING
+        if zone:
+            if zone.upper() in ("UTC", "Z"):
+                tz = timezone.utc
+            else:
+                offset = zone.replace(":", "")
+                if int(offset[1:3]) > 23 or int(offset[3:]) > 59:
+                    raise ValueError("时区偏移无效。")
+                delta = timedelta(hours=int(offset[1:3]), minutes=int(offset[3:]))
+                tz = timezone(delta if zone[0] == "+" else -delta)
         hour = int(hour_text)
         if period:
             if not 1 <= hour <= 12:
                 raise ValueError("十二小时制时间无效。")
             hour = hour % 12 + (12 if period.lower() == "pm" else 0)
         try:
-            day = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=BEIJING) if date else current
-            due = day.replace(hour=hour, minute=int(minute), second=0, microsecond=0)
+            day = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=tz) if date else current.astimezone(tz)
+            due = day.replace(hour=hour, minute=int(minute), second=int(second or 0), microsecond=0)
         except ValueError as error:
             raise ValueError("日期或时刻无效。") from error
         if not date and due <= current:
             due += timedelta(days=1)
         start, end = clock.span()
     else:
-        matches = list(DURATION.finditer(value))
         if not matches or re.search(r"[-+.0-9]$", value[:matches[0].start()]):
             raise ValueError("无法识别时间，请使用 4h30m、90分钟 或 Reset at 18:30。")
         seconds = 0
         start = end = matches[0].start()
         for match in matches:
-            if value[end:match.start()].strip():
-                break
+            if value[end:match.start()].strip().lower() not in ("", "and", ",", "，", ", and"):
+                raise ValueError("多个时长之间请用空格、逗号或 and 连接。")
             unit = match[2].lower()
             factor = 86400 if unit.startswith(("天", "d")) else 3600 if unit.startswith(("小时", "h")) else 60
             seconds += int(match[1]) * factor + (43200 if unit == "天半" else 0)
@@ -48,7 +67,11 @@ def parse_timer(value: str, now: int | None = None) -> tuple[int, str]:
         raise ValueError("到期时间必须晚于当前时间。")
     before = PREFIX.sub("", value[:start]).strip()
     after = re.sub(r"^\s*(?:后\s*)?重置", "", value[end:]).strip()
-    return int(due.timestamp()), " ".join(filter(None, (before, after)))
+    try:
+        due_epoch = int(due.astimezone(BEIJING).timestamp())
+    except (ValueError, OverflowError, OSError) as error:
+        raise ValueError("时间超出支持范围。") from error
+    return due_epoch, " ".join(filter(None, (before, after)))
 
 
 def parse_duration(value: str) -> int:

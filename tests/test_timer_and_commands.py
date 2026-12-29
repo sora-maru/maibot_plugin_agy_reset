@@ -122,14 +122,14 @@ def test_quiet_restart_retries_and_filter(plugin, event, monkeypatch):
         service.kick_deliveries()
         await asyncio.gather(*service.tasks)
         entry, = service.state.pending_deliveries
-        assert entry["retries"] == 1 and entry["next_at"] > time.time() + 50
+        assert entry.retries == 1 and entry.next_at > time.time() + 50
         service.kick_deliveries()
         assert plugin.ctx.send.text.await_count == 2
-        entry["next_at"] = 0
+        entry.next_at = 0
         service.kick_deliveries()
         await asyncio.gather(*service.tasks)
-        assert entry["retries"] == 2 and entry["next_at"] > time.time() + 110
-        entry["next_at"] = 0
+        assert entry.retries == 2 and entry.next_at > time.time() + 110
+        entry.next_at = 0
         service.kick_deliveries()
         await asyncio.gather(*service.tasks)
         assert not service.state.pending_deliveries and plugin.ctx.send.text.await_count == 4
