@@ -41,6 +41,8 @@
 
 ## 倒计时与权限
 
+四组命令（agy、agy_sub、agy_unsub、agy_timer）及全部中英文别名统一支持 [1m/xxx[0m、[1m@bot /xxx[0m 和 [1m@bot xxx[0m。正则捕获 mention、slash、args，并以完整边界避免 agy 抢占带下划线的命令。命令入口还会校验触发来源：必须有斜杠或明确的机器人提及；普通文本即使包含别名也不执行。结构化 raw_message 的前导 AtComponent 必须 target_user_id 等于 account_id；目标是其他群友时拒绝，即便 is_at/is_mentioned 标志为真也不放行。Host 已剥离前导提及时，结合 processed_plain_text、匹配到的 mention 或宿主标志兼容判断。
+
 命令和别名见 README。聊天指令只管理当前会话订阅。私聊可自助订退；群内仅 commands.admin_ids 名单成员可修改，只有名单为空且显式开启 allow_group_sub_by_anyone（默认关闭）时才放行普通群成员。个人提醒按平台和用户检查所有权与数量，聊天取消保留 cancelled 记录，管理台可删除非发送中记录。
 
 聊天手动刷新及其别名要求用户编号在 commands.admin_ids 中，空名单一律拒绝。服务在独立协程锁内用 time.monotonic() 检查并登记发起时间，全部会话与管理员共用 refresh_cooldown_seconds（默认 60 秒，范围 0–3600，零关闭冷却）。拒绝时不轮询、不写盘；通过后在锁外轮询，失败也计入冷却。私有接口 agy_web_refresh 与定时轮询不检查也不占用聊天冷却。

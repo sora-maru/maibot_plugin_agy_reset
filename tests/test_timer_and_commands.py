@@ -73,27 +73,27 @@ def test_commands_and_acl(plugin, event):
         await service.accept(event, True)
         service.state.stats = {"resets": 31}
         service.poll_once = AsyncMock(return_value=dict(ok=True, endpoints=3, successes=2, new_count=1, silent=False))
-        assert "总次数 31" in (await plugin.handle_agy("room"))[1]
-        assert event.url in (await plugin.handle_agy("room", matched_groups={"args": "历史 1"}))[1]
+        assert "总次数 31" in (await plugin.handle_agy("room", text="/agy"))[1]
+        assert event.url in (await plugin.handle_agy("room", matched_groups={"slash": "/", "args": "历史 1"}))[1]
         plugin.config.commands.admin_ids = ["a"]
         assert "2/3" in (await plugin.handle_agy("room", text="/agy check", user_id="a"))[1]
         context = {"message": {"message_info": {"group_info": {"group_id": "g"}, "user_info": {"user_id": "a"}}}}
-        assert "已订阅" in (await plugin.handle_agy_sub("room", args="reset promise", **context))[1]
+        assert "已订阅" in (await plugin.handle_agy_sub("room", text="/agy_sub", args="reset promise", **context))[1]
         assert service.state.subscriptions["room"].event_types == ["reset", "promise"]
         plugin.config.commands.admin_ids = []
-        assert "无权" in (await plugin.handle_agy_unsub("room", **context))[1]
+        assert "无权" in (await plugin.handle_agy_unsub("room", text="/agy_unsub", **context))[1]
         plugin.config.commands.admin_ids = ["other"]
         plugin.config.commands.allow_group_sub_by_anyone = True
-        assert "无权" in (await plugin.handle_agy_sub("room", **context))[1]
+        assert "无权" in (await plugin.handle_agy_sub("room", text="/agy_sub", **context))[1]
         plugin.config.commands.admin_ids = ["a"]
-        assert "已退订" in (await plugin.handle_agy_unsub("room", **context))[1]
-        assert "已订阅" in (await plugin.handle_agy_sub("private", user_id="b", args="全部"))[1]
-        assert "请选择" in (await plugin.handle_agy_sub("private", user_id="b", args="wrong"))[1]
-        assert "已创建" in (await plugin.handle_agy_timer("room", args="45m 测试", **context))[1]
+        assert "已退订" in (await plugin.handle_agy_unsub("room", text="/agy_unsub", **context))[1]
+        assert "已订阅" in (await plugin.handle_agy_sub("private", text="/agy_sub", user_id="b", args="全部"))[1]
+        assert "请选择" in (await plugin.handle_agy_sub("private", text="/agy_sub", user_id="b", args="wrong"))[1]
+        assert "已创建" in (await plugin.handle_agy_timer("room", text="/agy_timer", args="45m 测试", **context))[1]
         timer_id = next(iter(service.state.timers))
-        assert timer_id in (await plugin.handle_agy_timer("room", args="list", **context))[1]
-        assert "找不到" in (await plugin.handle_agy_timer("room", args="del " + timer_id, user_id="b"))[1]
-        assert "已取消" in (await plugin.handle_agy_timer("room", args="取消 " + timer_id, **context))[1]
+        assert timer_id in (await plugin.handle_agy_timer("room", text="/agy_timer", args="list", **context))[1]
+        assert "找不到" in (await plugin.handle_agy_timer("room", text="/agy_timer", args="del " + timer_id, user_id="b"))[1]
+        assert "已取消" in (await plugin.handle_agy_timer("room", text="/agy_timer", args="取消 " + timer_id, **context))[1]
         assert not service.timers_for(service.state.timers[timer_id].target)
         await service.close()
 
@@ -130,14 +130,14 @@ def test_global_refresh_cooldown(plugin, monkeypatch):
         )
         assert "全部成功" in results[0][1] and "60 秒" in results[1][1]
         clock.monotonic.return_value = 59.5
-        assert "1 秒" in (await plugin.handle_agy("room", args="刷新", user_id="admin"))[1]
+        assert "1 秒" in (await plugin.handle_agy("room", text="/agy", args="刷新", user_id="admin"))[1]
         runner.poll_once.assert_awaited_once()
         assert not runner.store.path.exists()
         assert "全部成功" in (await plugin.web_refresh())["summary"]
         clock.monotonic.return_value = 60
-        assert "全部成功" in (await plugin.handle_agy("private", args="check", user_id="other"))[1]
+        assert "全部成功" in (await plugin.handle_agy("private", text="/agy", args="check", user_id="other"))[1]
         plugin.config.commands.refresh_cooldown_seconds = 0
-        assert "全部成功" in (await plugin.handle_agy("room", args="刷新", user_id="admin"))[1]
+        assert "全部成功" in (await plugin.handle_agy("room", text="/agy", args="刷新", user_id="admin"))[1]
         assert runner.poll_once.await_count == 4
 
     asyncio.run(check())
@@ -154,10 +154,11 @@ def test_group_and_private_subscription_permissions(plugin, admins, allow, user,
         rules.admin_ids = admins
         if allow:
             rules.allow_group_sub_by_anyone = True
-        for action, success in [(plugin.handle_agy_sub, "已订阅"), (plugin.handle_agy_unsub, "已退订")]:
-            result = await action("room", group_id="group", user_id=user)
+        for name, success in [("agy_sub", "已订阅"), ("agy_unsub", "已退订")]:
+            action = getattr(plugin, "handle_" + name)
+            result = await action("room", text="/" + name, group_id="group", user_id=user)
             assert (success if allowed else "无权") in result[1]
-            assert success in (await action("private", user_id="member"))[1]
+            assert success in (await action("private", text="/" + name, user_id="member"))[1]
         assert not plugin.service.state.subscriptions
 
     asyncio.run(check())

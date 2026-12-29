@@ -65,9 +65,9 @@ def test_management_awaits_write_and_retries_failure(plugin, monkeypatch):
         assert not store.load().subscriptions["room"].enabled
         await plugin.web_unsubscribe("room")
         assert not store.load().subscriptions
-        await plugin.handle_agy_sub("room", args="reset")
+        await plugin.handle_agy_sub("room", text="/agy_sub", args="reset")
         assert store.load().subscriptions["room"].event_types == ["reset"]
-        await plugin.handle_agy_unsub("room")
+        await plugin.handle_agy_unsub("room", text="/agy_unsub")
         assert not store.load().subscriptions
         created = await plugin.web_add_timer("room", "u", "1h")
         key = created["timer_id"]
@@ -76,9 +76,9 @@ def test_management_awaits_write_and_retries_failure(plugin, monkeypatch):
         assert store.load().timers[key].label == "更新"
         await plugin.web_cancel_timer(key)
         assert not store.load().timers
-        await plugin.handle_agy_timer("room", args="2h", user_id="u")
+        await plugin.handle_agy_timer("room", text="/agy_timer", args="2h", user_id="u")
         key, = store.load().timers
-        await plugin.handle_agy_timer("room", args="del " + key, user_id="u")
+        await plugin.handle_agy_timer("room", text="/agy_timer", args="del " + key, user_id="u")
         assert store.load().timers[key].status == "cancelled"
         await runner.close()
 
@@ -174,7 +174,7 @@ def test_poll_outcomes(plugin, total, success, label):
         plugin.service.poll_once = AsyncMock(return_value=report)
         assert label in report_text(report)
         plugin.config.commands.admin_ids = ["admin"]
-        assert label in (await plugin.handle_agy("room", args="check", user_id="admin"))[1]
+        assert label in (await plugin.handle_agy("room", text="/agy", args="check", user_id="admin"))[1]
         assert label in (await plugin.web_refresh())["summary"]
 
     asyncio.run(check())
@@ -190,7 +190,7 @@ def test_incident_sanitization_and_legacy_health(plugin):
     assert meta["service_status"]["active_incidents"] == ["outage", "slow"]
     assert meta["service_status"]["ok"] is None and meta["skipped_records"] == 3
     plugin.service.state.service_status = payload["service_status"]
-    assert "Google AI 服务：未知" in asyncio.run(plugin.handle_agy("room"))[1]
+    assert "Google AI 服务：未知" in asyncio.run(plugin.handle_agy("room", text="/agy"))[1]
 
 
 def test_host_150_json_limits(plugin):

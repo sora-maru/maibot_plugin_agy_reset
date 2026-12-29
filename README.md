@@ -1,4 +1,4 @@
-# Antigravity 额度重置与状态提醒助手
+﻿# Antigravity 额度重置与状态提醒助手
 
 监控 geminireset.com 与 antigravityreset.org 的公开公告，支持会话订阅、中文翻译、服务故障通知和个人倒计时。插件不登录账号，也不替用户重置额度。实际到账请查看 Settings → Usage 或 `/usage`。
 
@@ -9,6 +9,8 @@
 **升级到 0.1.1**：群订阅管理默认关闭。旧配置若已保存 `allow_group_sub_by_anyone = true`，升级后仍会生效；如不希望普通成员管理群订阅，请在「指令与权限」中关闭「允许群成员管理订阅」。
 
 ## 命令
+
+所有命令及中英文别名同时支持 /xxx 和 @机器人 xxx 两种触发，例如 /agy check、@机器人 /agy check、@机器人 agy check、@机器人 反重力 刷新、@机器人 agy_timer 2h。Host 1.5.0 已剥离提及时，插件依据结构化提及和原始正文继续校验；Host 1.4.x 保留前导提及时同样支持。没有 / 且没有明确指向机器人的 @ 时按普通聊天放行；@其他群友不会被误判为命令。
 
 | 命令 | 别名或示例 | 作用 |
 |---|---|---|
@@ -46,3 +48,4 @@
 - 运行 `python -m pytest tests -q`、`python tools/check_host_contract.py --host <Host根目录>`、`python tools/check_host_loader.py --host-root <Host根目录> --sdk-root <SDK根目录>`。干净仓库执行 `python tools/package_plugin.py --git <Git绝对路径>`，输出到 `dist/`。
 
 </details>
+

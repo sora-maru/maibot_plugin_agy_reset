@@ -7,6 +7,49 @@ from .sources import event_time
 from .translator import BEIJING, display_time
 
 
+def leading_mention(raw, account_id: str) -> bool | None:
+    if isinstance(raw, dict):
+        raw = raw.get("components")
+    components = getattr(raw, "components", raw)
+    if not isinstance(components, (list, tuple)):
+        return None
+    leading = True
+    for component in components:
+        if isinstance(component, dict):
+            kind = component.get("type")
+            data = component.get("data", component)
+            text = data.get("text") if isinstance(data, dict) else data
+            target = data.get("target_user_id") if isinstance(data, dict) else None
+        else:
+            kind = getattr(component, "type", type(component).__name__)
+            text = getattr(component, "text", None)
+            target = getattr(component, "target_user_id", None)
+        if kind in ("text", "TextComponent") and isinstance(text, str) and not text.strip():
+            continue
+        if kind in ("at", "AtComponent"):
+            return leading and target is not None and str(target) == account_id
+        leading = False
+    return None
+
+
+def is_command_trigger(context: dict) -> bool:
+    message = context.get("message") or {}
+    groups = context.get("matched_groups") or {}
+    text = (context.get("text") or "").lstrip()
+    processed = (message.get("processed_plain_text") or "").lstrip()
+    account_id = context.get("account_id") or message.get("account_id")
+    if account_id:
+        for layer in (context, message):
+            matched = leading_mention(layer.get("raw_message"), str(account_id))
+            if matched is not None:
+                return matched
+    if groups.get("slash") == "/" or groups.get("mention"):
+        return True
+    if processed.startswith(("/", "@")) or text.startswith(("/", "@")):
+        return True
+    return any(layer.get(key) is True for layer in (context, message) for key in ("is_at", "is_mentioned"))
+
+
 def target_from(stream: str, context: dict) -> Subscription:
     message = context.get("message") or {}
     info = message.get("message_info") or {}
@@ -79,8 +122,7 @@ def report_text(report: dict) -> str:
 async def execute(service: ResetService, name: str, stream: str, context: dict) -> str:
     target = target_from(stream, context)
     groups = context.get("matched_groups") or {}
-    raw = context.get("text") or (context.get("message") or {}).get("processed_plain_text") or ""
-    args = (groups.get("args") or context.get("args") or " ".join(raw.split(maxsplit=1)[1:])).strip()
+    args = (groups.get("args") or context.get("args") or "").strip()
     parts = args.split()
     option = parts[0].lower() if parts else ""
     if name == "agy":

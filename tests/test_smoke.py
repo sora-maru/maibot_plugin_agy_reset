@@ -67,9 +67,10 @@ def test_commands():
     for name, metadata in commands.items():
         aliases = metadata["aliases"]
         assert all(HAN.search(alias) for alias in aliases)
-        for text in ("/" + name, *("/" + alias for alias in aliases), *aliases):
-            request = text + (" 30分钟" if name == "agy_timer" else "")
-            assert [key for key, info in commands.items() if re.fullmatch(info["command_pattern"], request)] == [name]
+        for keyword in (name, *aliases):
+            for prefix in ("/", "@bot /", "@bot ", ""):
+                request = prefix + keyword + (" 30分钟" if name == "agy_timer" else "")
+                assert [key for key, info in commands.items() if re.fullmatch(info["command_pattern"], request)] == [name]
 
 
 def test_private_webui_bindings():
@@ -103,14 +104,14 @@ def test_lifecycle(tmp_path):
         session = plugin.service.session
         assert len(plugin.tasks) == 2
         assert (await plugin.web_subscribe("demo"))["ok"]
-        assert (await plugin.handle_agy("demo"))[0]
+        assert (await plugin.handle_agy("demo", text="/agy"))[0]
         updated = plugin.get_default_config()
         updated["monitor"]["interval_seconds"] = 90
         updated["commands"]["enabled"] = False
         plugin.set_plugin_config(updated)
         await plugin.on_config_update(CONFIG_RELOAD_SCOPE_SELF, updated, "2")
         assert (await plugin.web_status())["interval_seconds"] == 90
-        assert not (await plugin.handle_agy("demo"))[0]
+        assert not (await plugin.handle_agy("demo", text="/agy"))[0]
         await plugin.on_unload()
         assert plugin.service is None and not plugin.tasks and session.closed
         assert (tmp_path / "state.json").is_file()

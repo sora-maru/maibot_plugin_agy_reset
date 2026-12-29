@@ -89,7 +89,7 @@ def test_manual_poll_is_drained(plugin, event, monkeypatch, disable):
 
         monkeypatch.setattr(service, "fetch", fetch)
         runner.settings.commands.admin_ids = ["admin"]
-        manual = asyncio.create_task(plugin.handle_agy("room", args="check", user_id="admin"))
+        manual = asyncio.create_task(plugin.handle_agy("room", text="/agy", args="check", user_id="admin"))
         await asyncio.wait_for(started.wait(), 2)
         if disable:
             updated = plugin.get_default_config()
@@ -198,7 +198,7 @@ def test_disable_cancels_command_during_reply(plugin):
             return True
 
         plugin.ctx.send.text.side_effect = blocked_send
-        command = asyncio.create_task(plugin.handle_agy("room"))
+        command = asyncio.create_task(plugin.handle_agy("room", text="/agy"))
         await asyncio.wait_for(started.wait(), 2)
         assert command in plugin.service._inflight
         config = plugin.get_default_config()
