@@ -34,13 +34,14 @@ def mentioned_command(message: dict) -> str:
     account_id = message.get("account_id")
     confirmed = message.get("is_at") is True or message.get("is_mentioned") is True
     leading = True
+    stripped = False
     for component in components:
         kind = component_field(component, "type") or type(component).__name__
         content = component_field(component, "text")
         if kind in ("text", "TextComponent") and isinstance(content, str) and not content.strip():
             continue
         if kind in ("at", "AtComponent"):
-            if not leading:
+            if not leading or not text.startswith("@"):
                 return ""
             target = component_field(component, "target_user_id")
             if account_id not in (None, ""):
@@ -48,11 +49,18 @@ def mentioned_command(message: dict) -> str:
             if not confirmed:
                 return ""
             name = component_field(component, "target_user_cardname") or component_field(component, "target_user_nickname")
-            if isinstance(name, str) and name and text.startswith(f"@{name}"):
-                remainder = text[len(name) + 1:]
-                return remainder.lstrip() if remainder and remainder[0].isspace() else ""
+            prefix = f"@{name}" if name else text.split(maxsplit=1)[0]
+            remainder = text[len(prefix):]
+            if len(prefix) < 2 or not text.startswith(prefix) or not remainder or not remainder[0].isspace():
+                return ""
+            text = remainder.lstrip()
+            stripped = True
+            continue
+        if stripped:
             break
         leading = False
+    if stripped:
+        return text
     parts = text.split(maxsplit=1)
     return parts[1] if confirmed and len(parts) == 2 and len(parts[0]) > 1 else ""
 

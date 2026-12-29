@@ -8,6 +8,7 @@ from itertools import islice
 from urllib.parse import urlsplit
 
 import aiohttp
+from yarl import URL
 
 from .models import NormalizedEvent, SourceStatus, timestamp
 
@@ -27,8 +28,10 @@ def valid_http_url(value: str) -> bool:
             return False
         if ":" in host:
             return True
-        domain = host.encode("idna").decode("ascii").removesuffix(".")
-        domain.encode("ascii").decode("idna")
+        url = URL(value)
+        if not url.host or not url.raw_host:
+            return False
+        domain = url.raw_host.removesuffix(".")
         return len(domain) <= 253 and all(
             re.fullmatch(r"(?!-)[a-zA-Z0-9-]{1,63}(?<!-)", label) for label in domain.split(".")
         )

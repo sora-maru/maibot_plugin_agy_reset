@@ -75,6 +75,14 @@ def test_fetch_validates_before_request(field, url):
     session.get.assert_not_called()
 
 
+def test_idna2008_monitor_and_proxy():
+    valid = "https://xn--fa-hia.de/api"
+    for field in ("geminireset_status_url", "geminireset_resets_url", "antigravityreset_url", "proxy_url"):
+        assert getattr(MonitorSettings(**{field: valid}), field) == valid
+        with pytest.raises(ValidationError):
+            MonitorSettings(**{field: "https://xn--a.example/api"})
+
+
 def http_session(response):
     session = Mock()
     session.get.return_value = AsyncMock()

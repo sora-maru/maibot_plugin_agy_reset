@@ -58,6 +58,21 @@ def test_mention_and_slash_share_refresh_limits(plugin, command):
     asyncio.run(check())
 
 
+def test_repeated_bot_mentions_refresh(plugin):
+    message = bot_message("agy check")
+    message["processed_plain_text"] = "@bot @bot agy check"
+    message["raw_message"][2:2] = [{"type": "text", "data": " "}, AtComponent(42)]
+    plugin.config.commands.admin_ids = ["admin"]
+    plugin.service.poll_once = AsyncMock(return_value=dict(ok=True, endpoints=1, successes=1, new_count=0))
+    result = asyncio.run(plugin.agy_at_command_rewrite(message))
+    text = result["modified_kwargs"]["message"]["processed_plain_text"]
+    assert text == "/agy check"
+    assert "全部成功" in asyncio.run(plugin.handle_agy("room", text=text, user_id="admin"))[1]
+    plugin.service.poll_once.assert_awaited_once()
+    message["raw_message"][3] = AtComponent("other")
+    assert asyncio.run(plugin.agy_at_command_rewrite(message)) == {"action": "continue"}
+
+
 def test_mentioned_subscription_and_timer(plugin):
     async def check():
         plugin.config.commands.admin_ids = ["admin"]
