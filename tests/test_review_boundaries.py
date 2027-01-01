@@ -194,9 +194,9 @@ def test_incident_sanitization_and_legacy_health(plugin):
 
 
 def test_host_150_json_limits(plugin):
-    path = Path(__file__).resolve().parents[3] / "work/pa-host-1.5.0/src/plugin_runtime/webui_schema.py"
+    path = Path(__file__).resolve().parents[3] / "work/agy-reset-host-1.5.1/src/plugin_runtime/webui_schema.py"
     if not path.is_file():
-        pytest.skip("需要本地 Host 1.5.0 源码")
+        pytest.skip("需要本地 Host 1.5.1 源码")
     spec = importlib.util.spec_from_file_location("agy_host_webui_schema", path)
     host = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(host)

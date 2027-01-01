@@ -22,9 +22,9 @@ def load_module(monkeypatch, name, path):
 
 
 def test_host_registry_cancelled_writer_cannot_overwrite(plugin, monkeypatch):
-    root = Path(__file__).resolve().parents[3] / "work/pa-host-1.5.0/src/plugin_runtime"
+    root = Path(__file__).resolve().parents[3] / "work/agy-reset-host-1.5.1/src/plugin_runtime"
     if not root.is_dir():
-        pytest.skip("需要本地 Host 1.5.0 源码")
+        pytest.skip("需要本地 Host 1.5.1 源码")
     load_module(monkeypatch, "src.plugin_runtime.protocol.errors", root / "protocol/errors.py")
     registry = load_module(monkeypatch, "agy_host_registry", root / "runner/task_registry.py").PluginTaskRegistry()
 

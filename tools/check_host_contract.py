@@ -9,9 +9,24 @@ import os
 import json
 import logging
 import sys
+import tomllib
 import types
 import typing
 from pathlib import Path
+
+from PIL import Image
+
+
+def check_icon(root: Path, manifest: dict) -> None:
+    icon = manifest["display"]["icon"]
+    assert icon == {"type": "local", "value": "assets/icon.png", "fallback": "refresh-cw"}
+    path = (root / icon["value"]).resolve(strict=True)
+    assert path.is_relative_to(root) and path.is_file() and path.stat().st_size <= 512 * 1024
+    with Image.open(path, formats=["PNG"]) as image:
+        assert image.size == (320, 320)
+        image.verify()
+    with Image.open(path) as image:
+        image.load()
 
 
 def package(name: str, path: Path) -> types.ModuleType:
@@ -39,13 +54,15 @@ def check_contract(host: Path, root: Path) -> dict:
     diagnostic.diagnostic_stage = lambda *args, **kwargs: contextlib.nullcontext()
     sys.modules[diagnostic.__name__] = diagnostic
     runtime = sys.modules["src.plugin_runtime"]
-    runtime.detect_host_application_version = lambda *args: "1.5.0"
+    source_version = tomllib.loads((host / "pyproject.toml").read_text("utf-8"))["project"]["version"]
+    runtime.detect_host_application_version = lambda *args: source_version
     runtime.ENV_LOCAL_PLUGIN_SDK_PATH = "MAIBOT_PLUGIN_SDK_PATH"
     validator_module = importlib.import_module("src.plugin_runtime.runner.manifest_validator")
     manifest = json.loads((root / "_manifest.json").read_text(encoding="utf-8"))
+    check_icon(root, manifest)
     matrix = []
-    for host_version in ("1.4.8", "1.4.10", "1.5.0"):
-        for sdk_version in ("2.23.0", "2.24.0"):
+    for host_version in ("1.4.8", "1.4.10", "1.5.0", "1.5.1"):
+        for sdk_version in ("2.23.0", "2.24.0", "2.25.0"):
             validator = validator_module.ManifestValidator(host_version=host_version, sdk_version=sdk_version, project_root=host)
             assert validator.validate(manifest), validator.errors
             assert not validator.errors and not validator.warnings, (validator.errors, validator.warnings)
@@ -53,7 +70,7 @@ def check_contract(host: Path, root: Path) -> dict:
     schema = importlib.import_module("src.plugin_runtime.webui_schema")
     extension = schema.load_webui_extension(str(root))
     loader_module = importlib.import_module("src.plugin_runtime.runner.plugin_loader")
-    loader = loader_module.PluginLoader(host_version="1.5.0")
+    loader = loader_module.PluginLoader(host_version=source_version)
     parsed = validator_module.PluginManifest.model_validate(manifest)
     before = list(sys.path)
     meta = loader._load_single_plugin(parsed.id, root, parsed, root / "plugin.py")

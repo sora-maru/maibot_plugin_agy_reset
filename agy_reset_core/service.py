@@ -22,6 +22,10 @@ from .translator import Translator, format_notice
 logger = logging.getLogger(__name__)
 
 
+def delivery_succeeded(result: bool | dict) -> bool:
+    return result.get("sent") is True if isinstance(result, dict) else result is True
+
+
 def stream_id_of(stream) -> str:
     if isinstance(stream, str):
         return stream
@@ -394,7 +398,7 @@ class ResetService:
         if not self.active:
             return False
         try:
-            return bool(await self.ctx.send.text(message, stream))
+            return delivery_succeeded(await self.ctx.send.text(message, stream))
         except Exception:
             return False
 
@@ -495,7 +499,7 @@ class ResetService:
                 private = ""
             if not private:
                 try:
-                    private = stream_id_of(await self.ctx.chat.open_session(platform=target.platform, chat_type="private",
+                    private = stream_id_of(await self.ctx.chat.open_session(platform=target.platform,
                                                                            user_id=target.user_id))
                 except Exception:
                     private = ""
@@ -503,7 +507,9 @@ class ResetService:
                 return True
         if group and self.settings.timer.mention_in_group:
             try:
-                await self.ctx.send.custom("at", target.user_id, target.stream_id)
+                mention = await self.ctx.send.custom("at", target.user_id, target.stream_id)
+                if not delivery_succeeded(mention):
+                    logger.warning("群内提及失败，继续发送文字提醒")
             except Exception:
                 logger.warning("群内提及失败，继续发送文字提醒")
         return await self.send(text, target.stream_id)

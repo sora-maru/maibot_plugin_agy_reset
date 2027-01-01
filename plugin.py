@@ -88,7 +88,7 @@ class AgyResetPlugin(MaiBotPlugin):
                 text = str(error)
             if not service.active or service._generation != generation:
                 return False, "", 0
-            sent = await self.ctx.send.text(text, stream_id)
+            sent = await service.send(text, stream_id)
             if sent and service.active and service._generation == generation:
                 return True, text, 2
             return False, "", 0

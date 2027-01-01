@@ -4,9 +4,11 @@
 
 ## 安装
 
-将 ZIP 解压到 MaiBot 的 `plugins/` 下，确认 `plugins/maibot_plugin_agy_reset/_manifest.json` 存在。版本范围：Host 1.4.8–1.5.99，SDK 2.23.0–2.24.99。在插件运行环境安装 `aiohttp>=3.9,<4` 后重启。三个端点分别在首次成功时静默建档；启动时不可用的端点恢复后也不会补发旧公告。升级旧版状态时会重新分端点建档。
+将 ZIP 解压到 MaiBot 的 `plugins/` 下，确认 `plugins/maibot_plugin_agy_reset/_manifest.json` 存在。版本范围：Host 1.4.8–1.5.99，SDK 2.23.0–2.99.99。在插件运行环境安装 `aiohttp>=3.9,<4` 后重启。三个端点分别在首次成功时静默建档；启动时不可用的端点恢复后也不会补发旧公告。升级旧版状态时会重新分端点建档。
 
-**升级到 0.1.1**：群订阅管理默认关闭。旧配置若已保存 `allow_group_sub_by_anyone = true`，升级后仍会生效；如不希望普通成员管理群订阅，请在「指令与权限」中关闭「允许群成员管理订阅」。
+0.1.2 已核对 Host v1.5.1 + SDK v2.25.0。随包提供本地图标 `assets/icon.png`（320×320，回退图标 `refresh-cw`）。
+
+**从 0.1.1 起**：群订阅管理默认关闭。旧配置若已保存 `allow_group_sub_by_anyone = true`，升级后仍会生效；如不希望普通成员管理群订阅，请在「指令与权限」中关闭「允许群成员管理订阅」。
 
 ## 命令
 
@@ -44,7 +46,7 @@
 - 无通知：检查插件与推送开关、订阅类型、首次建档、免打扰及来源检查时间。代理仅作用于公告请求，地址只填写可信接口。
 - 翻译降级：检查任务名、指定模型、超时与管理页最近错误。独立打开网页没有 Host 桥接。
 - 数据位于 Host 分配的插件数据目录 `state.json`，备份前先停用插件。不要公开其中的会话、用户编号或备注。
-- 测试环境：Python 3.13、pytest、aiohttp、pydantic 2、msgpack、packaging。设置 `MAIBOT_PLUGIN_SDK_PATH` 和 `PYTHONPATH` 指向 SDK 根目录。复用外部依赖时追加到 `PYTHONPATH`，并用 `MAIBOT_TEST_DEPS` 指明依赖目录供隔离子进程使用。
+- 测试环境：Python 3.13、pytest、aiohttp、pydantic 2、msgpack、packaging、Pillow（仅测试与契约检查）。设置 `MAIBOT_PLUGIN_SDK_PATH` 和 `PYTHONPATH` 指向 SDK 根目录。复用外部依赖时追加到 `PYTHONPATH`，并用 `MAIBOT_TEST_DEPS` 指明依赖目录供隔离子进程使用。
 - 运行 `python -m pytest tests -q`、`python tools/check_host_contract.py --host <Host根目录>`、`python tools/check_host_loader.py --host-root <Host根目录> --sdk-root <SDK根目录>`。干净仓库执行 `python tools/package_plugin.py --git <Git绝对路径>`，输出到 `dist/`。
 
 </details>

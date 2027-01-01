@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, Mock
 
 import maibot_sdk
 from maibot_sdk import CONFIG_RELOAD_SCOPE_SELF, MaiBotPlugin
+from maibot_sdk.capabilities.send import SendCapability
 
 from agy_reset_core import service
 from agy_reset_core.models import NormalizedEvent, PluginState, SourceStatus, Subscription
@@ -17,6 +18,7 @@ from agy_reset_core.storage import StateStore
 from agy_reset_core.translator import Translator
 from config import AgyResetConfig
 from plugin import create_plugin
+from tools.check_host_contract import check_icon
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,12 +29,13 @@ def test_manifest():
     if sdk := os.getenv("MAIBOT_PLUGIN_SDK_PATH"):
         assert Path(maibot_sdk.__file__).resolve().is_relative_to(Path(sdk).resolve())
     data = json.loads((ROOT / "_manifest.json").read_text("utf-8"))
-    assert data["manifest_version"] == 2 and data["version"] == "0.1.1"
+    assert data["manifest_version"] == 2 and data["version"] == "0.1.2"
+    check_icon(ROOT, data)
     assert data["id"] == "github.sora-maru.agy-reset" and data["plugin_type"] == "tool"
     assert data["name"] == "Antigravity 额度重置与状态提醒助手"
     assert data["license"] == "MIT" and data["author"]["name"] == "sora-maru"
     assert data["host_application"] == {"min_version": "1.4.8", "max_version": "1.5.99"}
-    assert data["sdk"] == {"min_version": "2.23.0", "max_version": "2.24.99"}
+    assert data["sdk"] == {"min_version": "2.23.0", "max_version": "2.99.99"}
     assert data["dependencies"] == [{"type": "python_package", "name": "aiohttp", "version_spec": ">=3.9,<4"}]
     assert data["i18n"] == {"default_locale": "zh-CN", "supported_locales": ["zh-CN"]}
     assert set(data["capabilities"]) == {
@@ -75,6 +78,33 @@ def test_commands():
             request = keyword + (" 30分钟" if name == "agy_timer" else "")
             assert not any(re.search(info["command_pattern"], request) for info in commands.values())
             assert [key for key, info in commands.items() if re.search(info["command_pattern"], "/" + request)] == [name]
+
+
+def test_webui_external_links():
+    html = (ROOT / "webui/index.html").read_text("utf-8")
+    assert "iframe" not in html.lower()
+    assert len(re.findall(r"\bhref\s*=", html, re.I)) == 1
+    guard = "const url=new URL(item.url);if(['https:','http:'].includes(url.protocol)){"
+    assert "link.href=url.href;" in html.split(guard, 1)[1].split("}", 1)[0]
+    assert "link.rel='noopener noreferrer'" in html
+
+
+def test_send_details(plugin):
+    async def check():
+        bridge = SimpleNamespace(call_capability=AsyncMock())
+        sender = SendCapability(bridge)
+        for sent in (False, True):
+            details = {"sent": sent, "message_id": "123" if sent else None, "post_delivery_errors": ["storage"]}
+            bridge.call_capability.return_value = details
+            assert await sender.text("test", "room", return_details=True) == details
+            assert await sender.custom("at", "user", "room", return_details=True) == details
+            assert bridge.call_capability.call_args.kwargs["return_details"] is True
+            plugin.ctx.send.text.return_value = details
+            assert await plugin.service.send("test", "room") is sent
+            assert (await plugin.handle_agy("room", text="/agy"))[0] is sent
+            assert details["post_delivery_errors"] == ["storage"]
+
+    asyncio.run(check())
 
 
 def test_private_webui_bindings():

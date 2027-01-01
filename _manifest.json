@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "id": "github.sora-maru.agy-reset",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "name": "Antigravity 额度重置与状态提醒助手",
   "description": "监控 geminireset.com 与 antigravityreset.org 的额度重置、规则变更及服务状态；支持 AI 翻译（连续两次失败直发原文）、订阅推送、个人倒计时提醒与 WebUI 管理。",
   "author": {
@@ -21,9 +21,16 @@
   },
   "sdk": {
     "min_version": "2.23.0",
-    "max_version": "2.24.99"
+    "max_version": "2.99.99"
   },
   "plugin_type": "tool",
+  "display": {
+    "icon": {
+      "type": "local",
+      "value": "assets/icon.png",
+      "fallback": "refresh-cw"
+    }
+  },
   "dependencies": [
     {
       "type": "python_package",

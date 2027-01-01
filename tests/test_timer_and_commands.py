@@ -186,6 +186,8 @@ def test_delivery_and_daily(plugin, mode):
         if mode in ("open", "lookup"):
             assert send.text.call_args.args[1] == "private" and not send.custom.called
             assert chat.open_session.called == (mode == "open")
+            if mode == "open":
+                chat.open_session.assert_awaited_once_with(platform="qq", user_id="a")
         else:
             send.custom.assert_awaited_once_with("at", "a", "room")
             assert send.text.call_args.args[1] == "room"
